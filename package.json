@@ -1,8 +1,8 @@
 {
-  "name": "shinkansen-tests",
+  "name": "lhfy",
   "version": "0.0.1",
   "private": true,
-  "description": "Shinkansen Chrome Extension 的 Playwright 自動化測試 harness",
+  "description": "LHFY Chrome Extension 的自动化测试 harness",
   "type": "module",
   "scripts": {
     "test": "playwright test",

@@ -1,4 +1,4 @@
-// content-youtube-main.js — Shinkansen YouTube XHR 字幕攔截（MAIN world）
+// content-youtube-main.js — LHFY YouTube XHR 字幕攔截（MAIN world）
 // v1.3.12（從 v1.3.8 恢復）
 //
 // 執行環境：MAIN world，run_at: document_start（manifest 獨立宣告）

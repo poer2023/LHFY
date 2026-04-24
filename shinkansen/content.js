@@ -1,4 +1,4 @@
-// content.js — Shinkansen Content Script 主模組
+// content.js — LHFY Content Script 主模組
 // 職責：Debug Bridge、translatePage、restorePage、translateUnits、
 // 編輯模式、訊息處理、Debug API、初始化。
 // 注意：content script 不支援 ES module import。
@@ -132,7 +132,7 @@
   // ─── 並行執行器 ──────────────────────────────────────
 
   // 每批 API 呼叫逾時門檻：超過此時間視為逾時，以 error 記錄並繼續下一批。
-  // 防止 Gemini API 無回應時整頁翻譯永久卡住。
+  // 防止模型 API 無回應時整頁翻譯永久卡住。
   const BATCH_TIMEOUT_MS = 90_000;
 
   async function runWithConcurrency(jobs, maxConcurrent, workerFn) {
@@ -192,7 +192,7 @@
 
   // ─── translateUnits ──────────────────────────────────
 
-  SK.translateUnits = async function translateUnits(units, { onProgress, glossary, signal, modelOverride } = {}) {
+  SK.translateUnits = async function translateUnits(units, { onProgress, glossary, signal, engine, modelOverride } = {}) {
     const total = units.length;
     const serialized = units.map(unit => {
       if (unit.kind === 'fragment') {
@@ -232,6 +232,8 @@
       inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUSD: 0,
       billedInputTokens: 0, billedCostUSD: 0,
       cacheHits: 0,
+      engine: engine || null,
+      model: modelOverride || null,
     };
     const jobs = packBatches(texts, units, slotsList, maxUnitsPerBatch, maxCharsPerBatch);
     const failures = [];
@@ -250,18 +252,22 @@
         const response = await Promise.race([
           browser.runtime.sendMessage({
             type: 'TRANSLATE_BATCH',
-            // v1.4.12: modelOverride 來自 preset 快速鍵，覆蓋全域 geminiConfig.model
-            payload: { texts: job.texts, glossary: glossary || null, modelOverride: modelOverride || null },
+            payload: {
+              texts: job.texts,
+              glossary: glossary || null,
+              engine: engine || null,
+              modelOverride: modelOverride || null,
+            },
           }),
           new Promise((_, reject) =>
-            setTimeout(() => reject(new Error(`批次逾時（${BATCH_TIMEOUT_MS / 1000}s）`)), BATCH_TIMEOUT_MS)
+            setTimeout(() => reject(new Error(`批次超时（${BATCH_TIMEOUT_MS / 1000}s）`)), BATCH_TIMEOUT_MS)
           ),
         ]);
         const elapsed = Date.now() - t0;
         const cacheHit = response?.usage?.cacheHits || 0;
         const apiCalls = job.texts.length - cacheHit;
         SK.sendLog('info', 'translate', `batch ${batchIdx + 1}/${jobs.length} done`, { elapsed, cacheHits: cacheHit, apiCalls });
-        if (!response?.ok) throw new Error(response?.error || '未知錯誤');
+        if (!response?.ok) throw new Error(response?.error || '未知错误');
         const translations = response.result;
         if (response.usage) {
           pageUsage.inputTokens += response.usage.inputTokens || 0;
@@ -271,6 +277,8 @@
           pageUsage.billedInputTokens += response.usage.billedInputTokens || 0;
           pageUsage.billedCostUSD += response.usage.billedCostUSD || 0;
           pageUsage.cacheHits += response.usage.cacheHits || 0;
+          pageUsage.engine = response.usage.engine || pageUsage.engine;
+          pageUsage.model = response.usage.model || pageUsage.model;
         }
         if (response.rpdExceeded) rpdWarning = true;
         if (response.hadMismatch) hadAnyMismatch = true;
@@ -313,7 +321,7 @@
     // v1.2.12: YouTube 頁面的 Option+S 翻譯頁面內容（說明、留言等），
     // 字幕翻譯改由 popup toggle 或 autoTranslate 設定控制，與快捷鍵無關。
     // v1.4.12: options.modelOverride / options.slot 由 preset 快速鍵注入，
-    // modelOverride 覆蓋 geminiConfig.model，slot 用於 STICKY_SET。
+    // modelOverride 覆蓋對應引擎的 model，slot 用於 STICKY_SET。
     // v1.4.13: options.label 由 preset 傳入，在 loading toast 顯示讓使用者知道目前哪個 preset 在跑。
     const labelPrefix = options.label ? `[${options.label}] ` : '';
 
@@ -326,7 +334,7 @@
       const mobileUrl = getGoogleDocsMobileBasicUrl();
       if (mobileUrl) {
         SK.sendLog('info', 'translate', 'Google Docs detected, redirecting to mobilebasic', { mobileUrl });
-        SK.showToast('loading', '偵測到 Google Docs，正在開啟可翻譯的閱讀版⋯');
+        SK.showToast('loading', '检测到 Google Docs，正在打开可翻译的阅读版⋯');
         browser.runtime.sendMessage({
           type: 'OPEN_GDOC_MOBILE',
           payload: { url: mobileUrl },
@@ -338,12 +346,12 @@
     if (STATE.translating) {
       SK.sendLog('info', 'translate', 'aborting in-progress translation');
       STATE.abortController?.abort();
-      SK.showToast('loading', '正在取消翻譯⋯');
+      SK.showToast('loading', '正在取消翻译⋯');
       return;
     }
 
     if (!navigator.onLine) {
-      SK.showToast('error', '目前處於離線狀態，無法翻譯。請確認網路連線後再試', { autoHideMs: 5000 });
+      SK.showToast('error', '当前处于离线状态，无法翻译。请确认网络连接后重试', { autoHideMs: 5000 });
       return;
     }
 
@@ -353,9 +361,9 @@
       settings = await browser.storage.sync.get(null);
     } catch (_) { /* 讀取失敗用 default */ }
 
-    // 頁面層級繁中偵測
+    // 頁面層級簡中偵測
     {
-      const skipCheck = settings.skipTraditionalChinesePage === false;
+      const skipCheck = (settings.skipSimplifiedChinesePage ?? settings.skipTraditionalChinesePage) === false;
       if (!skipCheck) {
         const contentRoot =
           document.querySelector('article') ||
@@ -363,8 +371,8 @@
           document.querySelector('[role="main"]') ||
           document.body;
         const pageSample = (contentRoot.innerText || '').slice(0, 2000);
-        if (pageSample.length > 20 && SK.isTraditionalChinese(pageSample)) {
-          SK.showToast('error', '此頁面已是繁體中文，不需翻譯', { autoHideMs: 3000 });
+        if (pageSample.length > 20 && SK.isSimplifiedChinese(pageSample)) {
+          SK.showToast('error', '此页面已是简体中文，不需翻译', { autoHideMs: 3000 });
           return;
         }
       }
@@ -377,7 +385,7 @@
 
     let units = SK.collectParagraphs();
     if (units.length === 0) {
-      SK.showToast('error', '找不到可翻譯的內容', { autoHideMs: 3000 });
+      SK.showToast('error', '找不到可翻译的内容', { autoHideMs: 3000 });
       STATE.translating = false;
       STATE.abortController = null;
       return;
@@ -451,7 +459,7 @@
       SK.sendLog('info', 'glossary', 'glossary preprocessing', { batchCount, mode: batchCount > blockingThreshold ? 'blocking' : 'fire-and-forget', compressedChars: compressedText.length, hash: inputHash.slice(0, 8) });
 
       if (batchCount > blockingThreshold) {
-        SK.showToast('loading', '建立術語表⋯', { progress: 0, startTimer: true });
+        SK.showToast('loading', '正在建立术语表⋯', { progress: 0, startTimer: true });
         try {
           const glossaryResult = await Promise.race([
             browser.runtime.sendMessage({
@@ -459,7 +467,7 @@
               payload: { compressedText, inputHash },
             }),
             new Promise((_, reject) =>
-              setTimeout(() => reject(new Error('術語表逾時')), glossaryTimeout)
+              setTimeout(() => reject(new Error('术语表超时')), glossaryTimeout)
             ),
           ]);
           if (glossaryResult?.ok && glossaryResult.glossary?.length > 0) {
@@ -491,7 +499,7 @@
       }
     }
 
-    SK.showToast('loading', `${labelPrefix}翻譯中… 0 / ${total}`, {
+    SK.showToast('loading', `${labelPrefix}翻译中… 0 / ${total}`, {
       progress: 0,
       startTimer: true,
     });
@@ -510,8 +518,9 @@
       const { done, failures, pageUsage, rpdWarning } = await SK.translateUnits(units, {
         glossary,
         signal: abortSignal,
+        engine: options.engine || null,
         modelOverride: options.modelOverride || null,
-        onProgress: (d, t, mismatch) => SK.showToast('loading', `${labelPrefix}翻譯中… ${d} / ${t}`, {
+        onProgress: (d, t, mismatch) => SK.showToast('loading', `${labelPrefix}翻译中… ${d} / ${t}`, {
           progress: d / t,
           mismatch: !!mismatch,
         }),
@@ -527,21 +536,21 @@
           STATE.originalHTML.clear();
         }
         STATE.translated = false;
-        SK.showToast('success', '已取消翻譯', { progress: 1, stopTimer: true, autoHideMs: 2000 });
+        SK.showToast('success', '已取消翻译', { progress: 1, stopTimer: true, autoHideMs: 2000 });
         return;
       }
 
       if (failures.length) {
         const failedSegs = failures.reduce((s, f) => s + f.count, 0);
         const firstErr = failures[0].error;
-        SK.showToast('error', `翻譯部分失敗:${failedSegs} / ${total} 段失敗`, {
+        SK.showToast('error', `翻译部分失败:${failedSegs} / ${total} 段失败`, {
           stopTimer: true,
           detail: firstErr.slice(0, 120),
         });
       }
 
       STATE.translated = true;
-      STATE.translatedBy = 'gemini';  // v1.4.0
+      STATE.translatedBy = pageUsage.engine || options.engine || 'deepseek';
       STATE.stickyTranslate = true;
       STATE.stickySlot = options.slot ?? null;  // v1.4.12: 記錄 preset slot 供 SPA 續翻 + 跨 tab 繼承
       browser.runtime.sendMessage({ type: 'SET_BADGE_TRANSLATED' }).catch(() => {});
@@ -553,13 +562,17 @@
       if (!failures.length) {
         const totalTokens = pageUsage.inputTokens + pageUsage.outputTokens;
         const successMsg = truncatedCount > 0
-          ? `翻譯完成 （${total} 段，另有 ${truncatedCount} 段因頁面過長被略過）`
-          : `翻譯完成 （${total} 段）`;
+          ? `翻译完成（${total} 段，另有 ${truncatedCount} 段因页面过长被跳过）`
+          : `翻译完成（${total} 段）`;
         let detail;
         if (totalTokens > 0) {
           const billedTotalTokens = pageUsage.billedInputTokens + pageUsage.outputTokens;
           let line1 = `${SK.formatTokens(billedTotalTokens)} tokens`;
-          let line2 = SK.formatUSD(pageUsage.billedCostUSD);
+          let line2 = SK.formatMoneyFromUSD(
+            pageUsage.billedCostUSD,
+            settings.currencyDisplay || SK.DEFAULT_CURRENCY_DISPLAY,
+            settings.usdCnyRate || SK.DEFAULT_USD_CNY_RATE,
+          );
           if (pageUsage.cachedTokens > 0 && pageUsage.inputTokens > 0) {
             const hitPct = (pageUsage.cachedTokens / pageUsage.inputTokens) * 100;
             const savedPct = pageUsage.costUSD > 0
@@ -570,7 +583,7 @@
           }
           detail = `${line1}\n${line2}`;
         } else if (pageUsage.cacheHits === total) {
-          detail = '全部快取命中 · 本次未計費';
+          detail = '全部缓存命中 · 本次未计费';
         }
         SK.sendLog('info', 'translate', 'page translation usage', {
           segments: total,
@@ -600,6 +613,8 @@
           payload: {
             url: location.href,
             title: document.title,
+            engine: pageUsage.engine || options.engine || 'deepseek',
+            model: pageUsage.model || options.modelOverride || undefined,
             inputTokens: pageUsage.inputTokens,
             outputTokens: pageUsage.outputTokens,
             cachedTokens: pageUsage.cachedTokens,
@@ -615,8 +630,8 @@
 
       if (rpdWarning) {
         setTimeout(() => {
-          SK.showToast('error', '提醒：今日 API 請求次數已超過預算上限', {
-            detail: '翻譯仍可正常使用，但請留意用量。每日計數於太平洋時間午夜重置（約台灣時間下午 3 點）',
+          SK.showToast('error', '提醒：今日 API 请求次数已超过预算上限', {
+            detail: '翻译仍可正常使用，但请留意用量。每日计数于太平洋时间午夜重置（约北京时间下午 3 点）',
             autoHideMs: 6000,
           });
         }, 1500);
@@ -627,7 +642,7 @@
     } catch (err) {
       SK.sendLog('error', 'translate', 'translatePage error', { error: err.message || String(err) });
       if (!abortSignal.aborted) {
-        SK.showToast('error', `翻譯失敗:${err.message}`, { stopTimer: true });
+        SK.showToast('error', `翻译失败:${err.message}`, { stopTimer: true });
       }
     } finally {
       STATE.translating = false;
@@ -654,7 +669,7 @@
     browser.runtime.sendMessage({ type: 'CLEAR_BADGE' }).catch(() => {});
     // v1.4.11: 清除跨 tab sticky（只影響當前 tab，不影響樹中其他 tab）
     browser.runtime.sendMessage({ type: 'STICKY_CLEAR' }).catch(() => {});
-    SK.showToast('success', '已還原原文', { progress: 1, autoHideMs: 2000 });
+    SK.showToast('success', '已还原原文', { progress: 1, autoHideMs: 2000 });
   }
 
   // ─── v1.4.0: Google Translate 批次送出 ──────────────────────
@@ -699,10 +714,10 @@
             payload: { texts: job.texts },
           }),
           new Promise((_, reject) =>
-            setTimeout(() => reject(new Error('批次逾時（90s）')), BATCH_TIMEOUT_MS)
+            setTimeout(() => reject(new Error('批次超时（90s）')), BATCH_TIMEOUT_MS)
           ),
         ]);
-        if (!response?.ok) throw new Error(response?.error || '未知錯誤');
+        if (!response?.ok) throw new Error(response?.error || '未知错误');
         totalChars += response.usage?.chars || 0;
         const translations = response.result;
         translations.forEach((tr, j) => {
@@ -744,25 +759,25 @@
     // 若正在翻譯中（任何引擎）→ 中止
     if (STATE.translating) {
       STATE.abortController?.abort();
-      SK.showToast('loading', '正在取消翻譯⋯');
+      SK.showToast('loading', '正在取消翻译⋯');
       return;
     }
 
-    // 若 Gemini 翻譯已完成 → 先還原，再用 Google 翻
+    // 若 LLM 翻譯已完成 → 先還原，再用 Google 翻
     if (STATE.translated) {
       restorePage();
     }
 
     if (!navigator.onLine) {
-      SK.showToast('error', '目前處於離線狀態，無法翻譯。請確認網路連線後再試', { autoHideMs: 5000 });
+      SK.showToast('error', '当前处于离线状态，无法翻译。请确认网络连接后重试', { autoHideMs: 5000 });
       return;
     }
 
-    // 繁中偵測（與 Gemini 相同邏輯）
+    // 簡中偵測（與 LLM 路徑相同邏輯）
     let settings = {};
     try { settings = await browser.storage.sync.get(null); } catch (_) {}
     {
-      const skipCheck = settings.skipTraditionalChinesePage === false;
+      const skipCheck = (settings.skipSimplifiedChinesePage ?? settings.skipTraditionalChinesePage) === false;
       if (!skipCheck) {
         const contentRoot =
           document.querySelector('article') ||
@@ -770,8 +785,8 @@
           document.querySelector('[role="main"]') ||
           document.body;
         const pageSample = (contentRoot.innerText || '').slice(0, 2000);
-        if (pageSample.length > 20 && SK.isTraditionalChinese(pageSample)) {
-          SK.showToast('error', '此頁面已是繁體中文，不需翻譯', { autoHideMs: 3000 });
+        if (pageSample.length > 20 && SK.isSimplifiedChinese(pageSample)) {
+          SK.showToast('error', '此页面已是简体中文，不需翻译', { autoHideMs: 3000 });
           return;
         }
       }
@@ -784,7 +799,7 @@
 
     let units = SK.collectParagraphs();
     if (units.length === 0) {
-      SK.showToast('error', '找不到可翻譯的內容', { autoHideMs: 3000 });
+      SK.showToast('error', '找不到可翻译的内容', { autoHideMs: 3000 });
       STATE.translating = false;
       STATE.abortController = null;
       return;
@@ -801,12 +816,12 @@
     }
     const total = units.length;
 
-    SK.showToast('loading', `${labelPrefix}Google 翻譯中… 0 / ${total}`, { progress: 0, startTimer: true });
+    SK.showToast('loading', `${labelPrefix}Google 翻译中… 0 / ${total}`, { progress: 0, startTimer: true });
 
     try {
       const { done, failures, chars } = await SK.translateUnitsGoogle(units, {
         signal: abortSignal,
-        onProgress: (d, t) => SK.showToast('loading', `${labelPrefix}Google 翻譯中… ${d} / ${t}`, {
+        onProgress: (d, t) => SK.showToast('loading', `${labelPrefix}Google 翻译中… ${d} / ${t}`, {
           progress: d / t,
         }),
       });
@@ -820,13 +835,13 @@
           STATE.originalHTML.clear();
         }
         STATE.translated = false;
-        SK.showToast('success', '已取消翻譯', { progress: 1, stopTimer: true, autoHideMs: 2000 });
+        SK.showToast('success', '已取消翻译', { progress: 1, stopTimer: true, autoHideMs: 2000 });
         return;
       }
 
       if (failures.length) {
         const failedSegs = failures.reduce((s, f) => s + f.count, 0);
-        SK.showToast('error', `翻譯部分失敗：${failedSegs} / ${total} 段失敗`, {
+        SK.showToast('error', `翻译部分失败：${failedSegs} / ${total} 段失败`, {
           stopTimer: true,
           detail: failures[0].error.slice(0, 120),
         });
@@ -844,8 +859,8 @@
 
       if (!failures.length) {
         const successMsg = truncatedCount > 0
-          ? `Google 翻譯完成（${total} 段，另有 ${truncatedCount} 段因頁面過長被略過）`
-          : `Google 翻譯完成（${total} 段）`;
+          ? `Google 翻译完成（${total} 段，另有 ${truncatedCount} 段因页面过长被跳过）`
+          : `Google 翻译完成（${total} 段）`;
         SK.showToast('success', successMsg, {
           progress: 1,
           stopTimer: true,
@@ -863,7 +878,7 @@
     } catch (err) {
       SK.sendLog('error', 'translate', 'translatePageGoogle error', { error: err.message || String(err) });
       if (!abortSignal.aborted) {
-        SK.showToast('error', `翻譯失敗：${err.message}`, { stopTimer: true });
+        SK.showToast('error', `翻译失败：${err.message}`, { stopTimer: true });
       }
     } finally {
       STATE.translating = false;
@@ -911,7 +926,7 @@
     if (STATE.translating) {
       SK.sendLog('info', 'translate', 'aborting in-progress translation (preset key)');
       STATE.abortController?.abort();
-      SK.showToast('loading', '正在取消翻譯⋯');
+      SK.showToast('loading', '正在取消翻译⋯');
       return;
     }
     // 閒置：讀 preset 定義。若 storage 還沒寫入（例如從 v1.4.11 升級第一次按快捷鍵）
@@ -931,7 +946,12 @@
     if (preset.engine === 'google') {
       SK.translatePageGoogle({ slot, label: preset.label || null });
     } else {
-      SK.translatePage({ modelOverride: preset.model || null, slot, label: preset.label || null });
+      SK.translatePage({
+        engine: preset.engine || 'deepseek',
+        modelOverride: preset.model || null,
+        slot,
+        label: preset.label || null,
+      });
     }
   }
   // 掛到 SK 讓 content-spa.js（SPA 導航續翻）也能呼叫
@@ -943,7 +963,7 @@
       return;
     }
     if (msg?.type === 'TOGGLE_TRANSLATE') {
-      // v1.4.12: 舊訊息保留（popup 按鈕用），映射為 preset slot 2（Flash，推薦預設）
+      // v1.4.12: 舊訊息保留（popup 按鈕用），映射為 preset slot 2（主預設）
       handleTranslatePreset(2);
       return;
     }
@@ -1156,7 +1176,7 @@
       if (await SK.isDomainWhitelisted()) {
         SK.sendLog('info', 'system', 'domain in auto-translate list, translating on load', { url: location.href });
         // v1.4.16: toast 前綴顯示「[自動翻譯]」讓使用者知道本次是 whitelist 觸發的，不是自己按的
-        SK.translatePage({ label: '自動翻譯' });
+        SK.translatePage({ label: '自动翻译' });
       }
     } catch (err) {
       SK.sendLog('warn', 'system', 'auto-translate check failed on load', { error: err.message });

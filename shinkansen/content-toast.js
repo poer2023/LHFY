@@ -1,4 +1,4 @@
-// content-toast.js — Shinkansen Toast 提示系統
+// content-toast.js — LHFY Toast 提示系統
 // Shadow DOM 隔離的 Toast UI，提供翻譯進度、成功/失敗/還原提示。
 
 (function(SK) {
@@ -18,7 +18,7 @@
         color: #1d1d1f;
         border-radius: 12px;
         box-shadow: 0 8px 28px rgba(0,0,0,.18);
-        font: 13px -apple-system, 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+        font: 13px -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
         display: none;
         flex-direction: column;
         gap: 8px;
@@ -72,7 +72,7 @@
         position: absolute;
         left: 0; top: 0; bottom: 0;
         width: 0%;
-        background: #0071e3;
+        background: #166534;
         border-radius: 2px;
         transition: width .3s ease;
       }
@@ -84,7 +84,7 @@
         0%   { left: -30%; }
         100% { left: 100%; }
       }
-      .toast.success .bar-fill { background: #34c759; width: 100%; }
+      .toast.success .bar-fill { background: #166534; width: 100%; }
       .toast.error   .bar-fill { background: #ff3b30; width: 100%; }
       .toast.mismatch .bar-fill {
         background: #ff9500;
@@ -97,9 +97,9 @@
     </style>
     <div class="toast" id="toast">
       <div class="row">
-        <span class="msg" id="msg">翻譯中…</span>
+        <span class="msg" id="msg">翻译中…</span>
         <span class="timer" id="timer"></span>
-        <button class="close" id="close" title="關閉">×</button>
+        <button class="close" id="close" title="关闭">×</button>
       </div>
       <div class="detail" id="detail" hidden></div>
       <div class="bar"><div class="bar-fill" id="fill"></div></div>
@@ -172,11 +172,30 @@
     return n.toLocaleString('en-US');
   };
 
+  SK.DEFAULT_CURRENCY_DISPLAY = 'CNY';
+  SK.DEFAULT_USD_CNY_RATE = 6.83;
+
   SK.formatUSD = function formatUSD(n) {
     if (!n) return '$0';
     if (n < 0.01)  return '$' + n.toFixed(4);
     if (n < 1)     return '$' + n.toFixed(3);
     return '$' + n.toFixed(2);
+  };
+
+  SK.formatCNY = function formatCNY(n) {
+    if (!n) return '¥0';
+    if (n < 0.01)  return '¥' + n.toFixed(4);
+    if (n < 1)     return '¥' + n.toFixed(3);
+    return '¥' + n.toFixed(2);
+  };
+
+  SK.formatMoneyFromUSD = function formatMoneyFromUSD(usd, currency, usdCnyRate) {
+    const amountUSD = Number(usd);
+    const safeUSD = Number.isFinite(amountUSD) && amountUSD > 0 ? amountUSD : 0;
+    if (currency === 'USD') return SK.formatUSD(safeUSD);
+    const rate = Number(usdCnyRate);
+    const safeRate = Number.isFinite(rate) && rate > 0 ? rate : SK.DEFAULT_USD_CNY_RATE;
+    return SK.formatCNY(safeUSD * safeRate);
   };
 
   /**

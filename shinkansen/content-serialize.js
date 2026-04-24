@@ -1,4 +1,4 @@
-// content-serialize.js — Shinkansen 佔位符序列化/反序列化
+// content-serialize.js — LHFY 佔位符序列化/反序列化
 // 負責把段落內的 inline 元素轉成 ⟦N⟧…⟦/N⟧ 佔位符（序列化），
 // 以及把含佔位符的譯文還原成 DocumentFragment（反序列化）。
 

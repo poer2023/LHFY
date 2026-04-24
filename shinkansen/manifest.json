@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Shinkansen",
-  "version": "1.4.22",
-  "description": "快速、流暢的網頁翻譯擴充功能，使用 Google Gemini 將外語網頁翻譯成台灣繁體中文。",
-  "default_locale": "zh_TW",
+  "name": "LHFY",
+  "version": "1.0.0",
+  "description": "快速、流畅的网页翻译扩展，使用 DeepSeek 将外语网页翻译成简体中文。",
+  "default_locale": "zh_CN",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
@@ -12,10 +12,12 @@
   },
   "permissions": [
     "storage",
-    "activeTab"
+    "activeTab",
+    "contextMenus"
   ],
   "host_permissions": [
     "<all_urls>",
+    "https://api.deepseek.com/*",
     "https://generativelanguage.googleapis.com/*",
     "https://translate.googleapis.com/*"
   ],
@@ -46,7 +48,8 @@
         "content-inject.js",
         "content-spa.js",
         "content-youtube.js",
-        "content.js"
+        "content.js",
+        "content-interactions.js"
       ],
       "css": [
         "content.css"
@@ -55,7 +58,7 @@
     }
   ],
   "action": {
-    "default_title": "Shinkansen 翻譯",
+    "default_title": "LHFY 翻译",
     "default_popup": "popup/popup.html",
     "default_icon": {
       "16": "icons/icon-16.png",
@@ -73,21 +76,28 @@
         "default": "Alt+A",
         "mac": "Alt+A"
       },
-      "description": "翻譯預設 1（預設 Gemini Flash Lite）"
+      "description": "翻译预设 1（默认 DeepSeek V4 Pro）"
     },
     "translate-preset-2": {
       "suggested_key": {
         "default": "Alt+S",
         "mac": "Alt+S"
       },
-      "description": "翻譯預設 2（預設 Gemini Flash）"
+      "description": "翻译预设 2（默认 DeepSeek V4 Flash）"
     },
     "translate-preset-3": {
       "suggested_key": {
         "default": "Alt+D",
         "mac": "Alt+D"
       },
-      "description": "翻譯預設 3（預設 Google Translate）"
+      "description": "翻译预设 3（默认 Google Translate）"
+    },
+    "open-quick-translate": {
+      "suggested_key": {
+        "default": "Alt+F",
+        "mac": "Alt+F"
+      },
+      "description": "打开快捷翻译窗口"
     }
   }
 }

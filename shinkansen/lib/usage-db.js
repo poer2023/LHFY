@@ -230,7 +230,7 @@ export async function exportCSV({ from, to } = {}) {
   records.reverse();
   const header = '時間,網站標題,URL,模型,輸入 tokens,輸出 tokens,計費輸入 tokens,費用（USD）,段落數,本地快取命中,耗時（秒）';
   const rows = records.map(r => {
-    const time = new Date(r.timestamp).toLocaleString('zh-TW', { hour12: false });
+    const time = new Date(r.timestamp).toLocaleString('zh-CN', { hour12: false });
     // CSV 欄位含逗號或引號時需要 escape
     const title = csvEscape(r.title || '');
     const url = csvEscape(r.url || '');

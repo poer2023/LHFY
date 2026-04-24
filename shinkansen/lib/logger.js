@@ -1,4 +1,4 @@
-// logger.js — Shinkansen 統一 Log 系統（v0.88 重構）
+// logger.js — LHFY 統一 Log 系統（v0.88 重構）
 //
 // 所有 log 一律寫入記憶體 buffer（上限 1000 筆）。
 // 效能相關分類（youtube / api / rate-limit）同時非同步寫入
@@ -87,7 +87,7 @@ export function debugLog(level, category, message, data) {
   // 有開 debugLog 才印 console（非同步讀設定，不阻塞 buffer 寫入）
   getSettings().then(settings => {
     if (settings.debugLog) {
-      const tag = `[Shinkansen][${category}]`;
+      const tag = `[LHFY][${category}]`;
       if (level === 'error') console.error(tag, message, data);
       else if (level === 'warn') console.warn(tag, message, data);
       else console.log(tag, message, data);

@@ -1,23 +1,36 @@
 // popup.js — 工具列面板邏輯
 
 import { browser } from '../lib/compat.js';
-import { formatBytes, formatTokens, formatUSD } from '../lib/format.js';
+import {
+  DEFAULT_CURRENCY_DISPLAY,
+  DEFAULT_USD_CNY_RATE,
+  formatBytes,
+  formatTokens,
+  formatMoneyFromUSD,
+} from '../lib/format.js';
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $('status');
 
 async function refreshUsageInfo() {
   try {
-    const resp = await browser.runtime.sendMessage({ type: 'USAGE_STATS' });
+    const [resp, currencySettings] = await Promise.all([
+      browser.runtime.sendMessage({ type: 'USAGE_STATS' }),
+      browser.storage.sync.get(['currencyDisplay', 'usdCnyRate']).catch(() => ({})),
+    ]);
     if (resp?.ok) {
       const totalTok = (resp.totalInputTokens || 0) + (resp.totalOutputTokens || 0);
       $('usage-info').textContent =
-        `累計：${formatUSD(resp.totalCostUSD || 0)} / ${formatTokens(totalTok)} tokens`;
+        `累计：${formatMoneyFromUSD(
+          resp.totalCostUSD || 0,
+          currencySettings.currencyDisplay || DEFAULT_CURRENCY_DISPLAY,
+          currencySettings.usdCnyRate || DEFAULT_USD_CNY_RATE,
+        )} / ${formatTokens(totalTok)} tokens`;
     } else {
-      $('usage-info').textContent = '累計：讀取失敗';
+      $('usage-info').textContent = '累计：读取失败';
     }
   } catch {
-    $('usage-info').textContent = '累計：無法讀取';
+    $('usage-info').textContent = '累计：无法读取';
   }
 }
 
@@ -26,12 +39,12 @@ async function refreshCacheInfo() {
     const resp = await browser.runtime.sendMessage({ type: 'CACHE_STATS' });
     if (resp?.ok) {
       $('cache-info').textContent =
-        `快取：${resp.count} 段 / ${formatBytes(resp.bytes)}`;
+        `缓存：${resp.count} 段 / ${formatBytes(resp.bytes)}`;
     } else {
-      $('cache-info').textContent = '快取：讀取失敗';
+      $('cache-info').textContent = '缓存：读取失败';
     }
   } catch {
-    $('cache-info').textContent = '快取：無法讀取';
+    $('cache-info').textContent = '缓存：无法读取';
   }
 }
 
@@ -44,20 +57,20 @@ async function refreshTranslateButton() {
     if (!tab?.id) return;
     const resp = await browser.tabs.sendMessage(tab.id, { type: 'GET_STATE' });
     if (resp?.translated) {
-      btn.textContent = '顯示原文';
+      btn.textContent = '显示原文';
       btn.dataset.mode = 'restore';
       // v1.0.3: 已翻譯時顯示編輯按鈕
       editBtn.hidden = false;
-      editBtn.textContent = resp?.editing ? '結束編輯' : '編輯譯文';
+      editBtn.textContent = resp?.editing ? '结束编辑' : '编辑译文';
     } else {
-      btn.textContent = '翻譯本頁';
+      btn.textContent = '翻译本页';
       btn.dataset.mode = 'translate';
       editBtn.hidden = true;
     }
   } catch {
     // 頁面尚未注入 content script (例如 chrome:// 頁、剛 reload extension)
     // 維持預設「翻譯本頁」即可
-    btn.textContent = '翻譯本頁';
+    btn.textContent = '翻译本页';
     btn.dataset.mode = 'translate';
     editBtn.hidden = true;
   }
@@ -74,10 +87,10 @@ async function refreshShortcutHint() {
     const cmd = cmds.find((c) => c.name === 'translate-preset-2');
     const shortcut = cmd?.shortcut?.trim();
     if (shortcut) {
-      el.textContent = `${shortcut} 快速切換`;
+      el.textContent = `${shortcut} 快速切换`;
     } else {
       // 使用者可能在 chrome://extensions/shortcuts 清掉了快捷鍵
-      el.textContent = '未設定快捷鍵';
+      el.textContent = '未设置快捷键';
     }
   } catch {
     // browser.commands 不可用時靜默留白，不要顯示錯誤
@@ -92,9 +105,10 @@ async function init() {
 
   refreshShortcutHint();
 
-  // v0.62 起：autoTranslate 仍走 sync（跨裝置同步），apiKey 改走 local（不同步）
+  // v1.5.0 起：DeepSeek / Gemini API Key 分开存 local（不同步）
   const { autoTranslate = false } = await browser.storage.sync.get(['autoTranslate']);
-  const { apiKey = '' } = await browser.storage.local.get(['apiKey']);
+  const { deepseekApiKey = '', geminiApiKey = '', apiKey: legacyApiKey = '' } = await browser.storage.local.get(['deepseekApiKey', 'geminiApiKey', 'apiKey']);
+  const { primaryEngine = 'deepseek' } = await browser.storage.sync.get(['primaryEngine']);
   $('auto').checked = autoTranslate;
 
   // v0.73: 術語表一致化開關（讀 browser.storage.sync 的 glossary.enabled）
@@ -118,8 +132,10 @@ async function init() {
     }
   } catch { /* 非 YouTube 頁面，保持 hidden */ }
 
-  if (!apiKey) {
-    statusEl.textContent = '狀態：⚠ 尚未設定 API Key';
+  const requiredKey = primaryEngine === 'gemini' ? (geminiApiKey || legacyApiKey) : deepseekApiKey;
+  if (!requiredKey) {
+    const label = primaryEngine === 'gemini' ? 'Gemini' : 'DeepSeek';
+    statusEl.textContent = `状态：⚠ 尚未设置 ${label} API Key`;
     statusEl.style.color = '#ff3b30';
   }
 
@@ -132,13 +148,13 @@ $('translate-btn').addEventListener('click', async () => {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) return;
   const mode = $('translate-btn').dataset.mode;
-  statusEl.textContent = mode === 'restore' ? '狀態：正在還原原文…' : '狀態：正在翻譯…';
+  statusEl.textContent = mode === 'restore' ? '状态：正在还原原文…' : '状态：正在翻译…';
   try {
     // TOGGLE_TRANSLATE 在 content.js 是 toggle 行為：已翻譯 → 還原，反之翻譯
     await browser.tabs.sendMessage(tab.id, { type: 'TOGGLE_TRANSLATE' });
     window.close();
   } catch (err) {
-    statusEl.textContent = '狀態：無法在此頁面執行，請重新整理後再試';
+    statusEl.textContent = '状态：无法在此页面执行，请刷新后重试';
     statusEl.style.color = '#ff3b30';
   }
 });
@@ -154,7 +170,7 @@ $('glossary-toggle').addEventListener('change', async (e) => {
     gc.enabled = e.target.checked;
     await browser.storage.sync.set({ glossary: gc });
   } catch (err) {
-    console.error('[Shinkansen] popup: failed to save glossary toggle', err);
+    console.error('[LHFY] popup: failed to save glossary toggle', err);
   }
 });
 
@@ -179,7 +195,7 @@ $('yt-subtitle-toggle').addEventListener('change', async (e) => {
       }).catch(() => {});
     }
   } catch (err) {
-    statusEl.textContent = '狀態：無法切換字幕翻譯，請重新整理頁面';
+    statusEl.textContent = '状态：无法切换字幕翻译，请刷新页面';
     statusEl.style.color = '#ff3b30';
   }
 });
@@ -195,27 +211,27 @@ $('edit-btn').addEventListener('click', async () => {
   try {
     const resp = await browser.tabs.sendMessage(tab.id, { type: 'TOGGLE_EDIT_MODE' });
     if (resp?.ok) {
-      $('edit-btn').textContent = resp.editing ? '結束編輯' : '編輯譯文';
+      $('edit-btn').textContent = resp.editing ? '结束编辑' : '编辑译文';
       statusEl.textContent = resp.editing
-        ? `狀態：編輯模式（${resp.elements} 個區塊可編輯）`
-        : '狀態：已結束編輯';
-      statusEl.style.color = resp.editing ? '#0071e3' : '#86868b';
+        ? `状态：编辑模式（${resp.elements} 个区块可编辑）`
+        : '状态：已结束编辑';
+      statusEl.style.color = resp.editing ? '#166534' : '#6b7280';
     }
   } catch {
-    statusEl.textContent = '狀態：無法切換編輯模式';
+    statusEl.textContent = '状态：无法切换编辑模式';
     statusEl.style.color = '#ff3b30';
   }
 });
 
 $('clear-cache-btn').addEventListener('click', async () => {
-  if (!confirm('確定要清除所有翻譯快取嗎？清除後下次翻譯會重新呼叫 Gemini。')) return;
+  if (!confirm('确定要清除所有翻译缓存吗？清除后下次翻译会重新调用 API。')) return;
   const resp = await browser.runtime.sendMessage({ type: 'CLEAR_CACHE' });
   if (resp?.ok) {
-    statusEl.textContent = `狀態：已清除 ${resp.removed} 筆快取`;
-    statusEl.style.color = '#34c759';
+    statusEl.textContent = `状态：已清除 ${resp.removed} 条缓存`;
+    statusEl.style.color = '#166534';
     refreshCacheInfo();
   } else {
-    statusEl.textContent = '狀態：清除失敗 — ' + (resp?.error || '未知錯誤');
+    statusEl.textContent = '状态：清除失败 — ' + (resp?.error || '未知错误');
     statusEl.style.color = '#ff3b30';
   }
 });

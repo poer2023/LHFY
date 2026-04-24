@@ -1,4 +1,4 @@
-// content-youtube.js — Shinkansen YouTube 字幕翻譯模組（isolated world）
+// content-youtube.js — LHFY YouTube 字幕翻譯模組（isolated world）
 // v1.3.12：MAIN world XHR monkey-patch 攔截架構（從 v1.3.8 恢復）
 //
 // 依賴：window.__SK（content-ns.js）、SK.sendLog、SK.showToast、SK.hideToast
@@ -53,29 +53,29 @@
     const _curWinTranslating = YT.translatingWindows?.has(_curWinStart);
     const _curWinDone        = YT.translatedWindows?.has(_curWinStart);
     const bufStr  = (_curWinTranslating && !_curWinDone)
-      ? '翻譯中…'
+      ? '翻译中…'
       : bufMs >= 0
         ? `+${(bufMs / 1000).toFixed(1)}s ✓`
-        : `${(bufMs / 1000).toFixed(1)}s ⚠️ 落後`;
+        : `${(bufMs / 1000).toFixed(1)}s ⚠️ 落后`;
     // v1.2.43: 各批次耗時，格式如「5230 / 7110 / 16770ms」，進行中的批次顯示「…」
     const batchArr = YT.batchApiMs || [];
     const batchStr = batchArr.length === 0
       ? (YT.lastApiMs > 0 ? `${YT.lastApiMs}ms` : '—')
       : batchArr.map(t => t > 0 ? `${t}` : '…').join(' / ') + 'ms';
     _debugEl.textContent = [
-      '🔍 Shinkansen 字幕 Debug',
+      '🔍 LHFY 字幕 Debug',
       `active      : ${YT.active}`,
-      `translating : ${YT.translatingWindows.size > 0}（${YT.translatingWindows.size} 視窗）`,
+      `translating : ${YT.translatingWindows.size > 0}（${YT.translatingWindows.size} 窗口）`,
       `speed       : ${speed}`,
-      `rawSegments : ${YT.rawSegments.length} 條（涵蓋 ${Math.round(maxMs/1000)}s）`,
-      `captionMap  : ${YT.captionMap.size} 條`,
+      `rawSegments : ${YT.rawSegments.length} 条（覆盖 ${Math.round(maxMs/1000)}s）`,
+      `captionMap  : ${YT.captionMap.size} 条`,
       `translated↑ : ${Math.round(YT.translatedUpToMs/1000)}s`,
       `coverage    : ${YT.captionMapCoverageUpToMs > 0 ? Math.round(YT.captionMapCoverageUpToMs/1000) + 's' : '—'}`,
       `video now   : ${curS}s`,
       `buffer      : ${bufStr}`,
       `batch API   : ${batchStr}`,
-      `batch0 size : ${(() => { const lead = YT.lastLeadMs; const s = YT.firstBatchSize || 8; const tag = lead <= 0 ? `⚠️ lead ${(lead/1000).toFixed(1)}s` : `lead +${(lead/1000).toFixed(1)}s`; return `${s} 條（${tag}）`; })()}`,
-      `on-the-fly  : ${YT.onTheFlyTotal} 條`,
+      `batch0 size : ${(() => { const lead = YT.lastLeadMs; const s = YT.firstBatchSize || 8; const tag = lead <= 0 ? `⚠️ lead ${(lead/1000).toFixed(1)}s` : `lead +${(lead/1000).toFixed(1)}s`; return `${s} 条（${tag}）`; })()}`,
+      `on-the-fly  : ${YT.onTheFlyTotal} 条`,
       `stale skip  : ${YT.staleSkipCount > 0 ? `⚠️ ${YT.staleSkipCount} 次` : '0'}`,
       `window/look : ${config.windowSizeS}s / ${config.lookaheadS}s`,
       `adapt look  : ${YT.adaptiveLookaheadMs > 0 ? Math.round(YT.adaptiveLookaheadMs / 1000) + 's' : '—'}`,
@@ -352,8 +352,8 @@
       const config = YT.config || await getYtConfig();
       const windowSizeMs = (config.windowSizeS || 30) * 1000;
       const windowStartMs = Math.floor(currentMs / windowSizeMs) * windowSizeMs;
-      _debugUpdate(`XHR 攔截 ${segments.length} 條字幕（至 ${Math.round(lastMs / 1000)}s），開始翻譯`);
-      showCaptionStatus('翻譯中…');
+      _debugUpdate(`XHR 拦截 ${segments.length} 条字幕（至 ${Math.round(lastMs / 1000)}s），开始翻译`);
+      showCaptionStatus('翻译中…');
       translateWindowFrom(windowStartMs);
     }
   });
@@ -452,7 +452,7 @@
         texts: windowSegs.map(s => ({ ms: s.startMs, norm: s.normText })),
       });
     }
-    _debugUpdate(`翻譯視窗 ${Math.round(windowStartMs/1000)}–${Math.round(windowEndMs/1000)}s（${windowSegs.length} 條）`);
+    _debugUpdate(`翻译窗口 ${Math.round(windowStartMs/1000)}-${Math.round(windowEndMs/1000)}s（${windowSegs.length} 条）`);
 
     if (windowSegs.length > 0) {
       // v1.2.42: 串流注入（streaming injection）——各批次一完成就立刻寫入 captionMap，
@@ -529,7 +529,7 @@
           }).then(res => {
             const elapsed = Date.now() - _t0;
             _batchApiMs[b] = elapsed;
-            if (!res?.ok) throw new Error(res?.error || '翻譯失敗');
+            if (!res?.ok) throw new Error(res?.error || '翻译失败');
             _logWindowUsage(batchUnits.length, res.usage);
             for (let j = 0; j < batchUnits.length; j++) {
               const unit     = batchUnits[j];
@@ -605,7 +605,7 @@
       YT.adaptiveLookaheadMs = Math.min(Math.max(needed, configLookaheadMs), 60000);
     }
 
-    _debugUpdate(`視窗 ${Math.round(windowStartMs/1000)}–${Math.round(windowEndMs/1000)}s 完成（captionMap: ${YT.captionMap.size}）`);
+    _debugUpdate(`窗口 ${Math.round(windowStartMs/1000)}-${Math.round(windowEndMs/1000)}s 完成（captionMap: ${YT.captionMap.size}）`);
 
     // 檢查是否還有未翻譯的字幕
     const maxMs = YT.rawSegments.length > 0
@@ -698,11 +698,11 @@
 
     // 不論向前或向後，一律重設翻譯起點（向後拖時讓 buffer 顯示回到合理值）
     YT.translatedUpToMs = newWindowStart;
-    _debugUpdate(`seeked → 重設翻譯起點 ${Math.round(newWindowStart/1000)}s`);
+    _debugUpdate(`seeked → 重设翻译起点 ${Math.round(newWindowStart/1000)}s`);
     // v1.2.57: 若跳到尚未翻譯的視窗，立刻顯示「翻譯中…」提示
     // （translateWindowFrom 內部有防重入，已翻視窗會直接 return，不需要提示）
     if (!YT.translatedWindows.has(newWindowStart)) {
-      showCaptionStatus('翻譯中…');
+      showCaptionStatus('翻译中…');
     }
     // v1.2.54: translateWindowFrom 內部用 translatingWindows Set 防重入，無需外部 guard
     translateWindowFrom(newWindowStart);
@@ -835,11 +835,14 @@
     }
 
     try {
+      const msgType = YT.config?.engine === 'google'
+        ? 'TRANSLATE_SUBTITLE_BATCH_GOOGLE'
+        : 'TRANSLATE_SUBTITLE_BATCH';
       const res = await browser.runtime.sendMessage({
-        type: 'TRANSLATE_SUBTITLE_BATCH',
+        type: msgType,
         payload: { texts, glossary: null },
       });
-      if (!res?.ok) throw new Error(res?.error || '翻譯失敗');
+      if (!res?.ok) throw new Error(res?.error || '翻译失败');
       // v1.2.39: 累積並記錄 on-the-fly 批次用量
       _logWindowUsage(texts.length, res.usage);
 
@@ -897,7 +900,7 @@
       root: root.className || root.tagName,
       translatedUpToMs: YT.translatedUpToMs,
     });
-    _debugUpdate(`Observer 已啟動（root: ${root.className?.slice(0,30) || root.tagName}）`);
+    _debugUpdate(`Observer 已启动（root: ${root.className?.slice(0,30) || root.tagName}）`);
   }
 
   // ─── v1.2.39: 用量累積與紀錄 ──────────────────────────────
@@ -919,7 +922,10 @@
     YT.sessionUsage.cacheHits       += u.cacheHits       || 0;
 
     // 取得本次使用的模型名稱（from config，若設定了 ytModel 就帶入）
-    const model = (YT.config?.model) || undefined;
+    const engine = YT.config?.engine || 'deepseek';
+    const model = engine === 'google'
+      ? 'google-translate'
+      : ((YT.config?.model) || undefined);
 
     browser.runtime.sendMessage({
       type: 'LOG_USAGE',
@@ -928,6 +934,7 @@
         title: document.title,
         source: 'youtube-subtitle',
         videoId: YT.videoId || getVideoIdFromUrl(),  // v1.4.18: 合併用 key
+        engine,
         model,
         inputTokens:      u.inputTokens     || 0,
         outputTokens:     u.outputTokens    || 0,
@@ -977,7 +984,7 @@
     // 切換：再按一次還原
     if (YT.active) {
       stopYouTubeTranslation();
-      SK.showToast('success', '已還原原文字幕');
+      SK.showToast('success', '已还原原文字幕');
       setTimeout(() => SK.hideToast(), 2000);
       return;
     }
@@ -1005,7 +1012,7 @@
     attachVideoListener();
 
     const config = await getYtConfig();
-    _debugUpdate('字幕翻譯已啟動，等待 CC 字幕資料…');
+    _debugUpdate('字幕翻译已启动，等待 CC 字幕数据…');
 
     // observer 提前啟動：captionMap 尚空時 cache miss → 字幕保持原文
     // 待 shinkansen-yt-captions 填入 rawSegments 後，translateWindowFrom 寫入 captionMap，字幕瞬間替換
@@ -1013,8 +1020,8 @@
 
     if (YT.rawSegments.length > 0) {
       // 已有快取（interceptor 在 activate 之前就攔截到了）→ 直接開始翻譯
-      _debugUpdate(`已有 ${YT.rawSegments.length} 條字幕，開始翻譯`);
-      showCaptionStatus('翻譯中…');
+      _debugUpdate(`已有 ${YT.rawSegments.length} 条字幕，开始翻译`);
+      showCaptionStatus('翻译中…');
       const video = document.querySelector('video');
       const currentMs = video ? Math.floor(video.currentTime * 1000) : 0;
       const windowSizeMs = (config.windowSizeS || 30) * 1000;
@@ -1042,7 +1049,7 @@
           } else {
             // captionMap 也是空的 → CC 可能真的沒開
             hideCaptionStatus();
-            SK.showToast('success', '字幕翻譯已開啟。請開啟 YouTube 字幕（CC），翻譯將自動開始。');
+            SK.showToast('success', '字幕翻译已开启。请开启 YouTube 字幕（CC），翻译将自动开始。');
           }
         }
       }, 5000);

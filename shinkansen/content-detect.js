@@ -1,23 +1,54 @@
-// content-detect.js — Shinkansen 段落偵測
+// content-detect.js — LHFY 段落偵測
 // 負責語言偵測、容器排除、段落收集（collectParagraphs）、fragment 抽取。
 
 (function(SK) {
 
   // ─── v0.76: 自動語言偵測 ─────────────────────────────────
   const SIMPLIFIED_ONLY_CHARS = new Set(
-    '们这对没说还会为从来东车长开关让认应该头电发问时点学两' +
-    '乐义习飞马鸟鱼与单亲边连达远运进过选钱铁错阅难页题风' +
-    '饭体办写农决况净减划动务区医华压变号叶员围图场坏块' +
+    '们这对没说还会为从来东车长开关让认应该头电发问时点学两国书' +
+    '乐义习飞马鸟鱼与单亲边连达远运进过选钱铁错阅难页题风后' +
+    '饭体办写农决况净减划动务区医华压变号叶员围图场坏块园圆' +
     '声处备够将层岁广张当径总战担择拥拨挡据换损摇数断无旧显' +
     '机权条极标样欢残毕气汇沟泽浅温湿灭灵热爱状独环现盖监盘' +
     '码确离种积称穷竞笔节范药虑虽见规览计订训许设评识证诉试' +
     '详语误读调贝负贡财贫购贸费赶递邮释银锁门间隐随雾静须领' +
-    '颜饮驱验鸡麦龙龟齿齐复'
+    '颜饮驱验鸡麦龙龟齿齐复个亿仅优众伞伟传伦侨俭债偿储兰兴' +
+    '养内册军冲冻凉凯击刘则刚创删剂剑剧劝劲劳势协卖卢卫厅' +
+    '历厉厌县参双叠叹吓吗吨听启吴响哑唤啧喷团圣坚坛坝坟坠垒' +
+    '垫墙壮壳壶夹夺奋奖妇妈娇娱孙宁宝实宠审宪宫宽宾寝寻导寿' +
+    '尔尘尝尽属岛岭峡币师帐带帮庄庆库应庙废异弃弥弹强归当录' +
+    '彻征忆忧怀态怂怜恋恶恼悦惊惧惨惩惯愤愿懒戏户扑执扩扫扬' +
+    '扰抚抛抢护报拟拢拣拦拧挚挛挞挟挠挣挤挥捞捡捣掳掷掺揽' +
+    '搀搁搂搅携摄摆摊撑撵攒敌敛斋斩旷昼晋晒晓晕暂术杀杂杆来' +
+    '杨杰构枢枣枪枫柜柠栅栈栋栏树栖档桥桦桧桨桩梦检楼槛横樱' +
+    '橱欧歼殡殴毁毙氢汉汤汹沪泪泻泼洁洒浆浇浊测济浓涂涛涝涟' +
+    '涡涣润涨涩渊渔渗湾溃溅滚滞满滥滨滩潇潜澜濒灯灾灿炉炖炼' +
+    '炽烁烂烛烟烦烧烫焕爷牵牺犊犹狈狭狮狱猎猪猫献玛玺珑琐电' +
+    '画畅畴疗疟疠疮疯痈痉痒痨痪痫瘘瘪瘫癣癫皱盏盐盗睁睐睑瞒' +
+    '瞩矫矿砖砚砺砾础硕碍碱礼祷祸禅秃秽税稳窍窑窜窝窥窦竖笃' +
+    '笋笺笼筑筛筝筹签简箫篓篮篱籁类粮紧纠红纤约级纪纬纯纱纲' +
+    '纳纵纷纸纹纽线练组细织终绍经绑结绕绘给绝绞统绣继绩绪续' +
+    '绳维绵绷绸综绿缀缅缆缉缎缓缔缕编缘缚缝缠缤缩缴网罗罚罢' +
+    '羁翘耸耻联聪肃肠肤肾肿胀胁胆胜胶脉脏脐脑脓脚脱脸腻腾舆' +
+    '舰舱艰艳艺芜芦苇苍苹茎苏荣莱莲获莹莺萝营萧萨蒋蓝蓦蔷蔼' +
+    '蕴虚虾蚁蚕蛮蛰蜕蜡蝇蝉螨衅衔补衬袄袭装裤观视觉触誉誊讲' +
+    '讳讶讷论访诀诂诃诅诈诋诌诏译诒诓诔诖诘诙诛诜诟诠诡询诣' +
+    '诤诧诨诩诫诬诮诰诱诲诳诵请诸诹诺诼诽课诿谀谁谂调谄谅谆' +
+    '谈谊谋谌谍谎谏谐谑谒谓谔谕谗谙谚谜谟谠谢谣谤谦谨谩谬谭' +
+    '谱谴谷责贤败账货质贩贪贬贮贵贷贺贾贿资赋赌赎赏赐赔赚赛' +
+    '赞赠赢赵趋踪躏躯转轮软轰轴轻载较辅辆辈辉辑输辞辩辽迁迈' +
+    '还违迟适逻遗遥邓邻郑酝酱鉴针钉钓钙钛钝钞钟钢钥钦钧钩钮' +
+    '钻铃铅铜铝铠铡铭铺链销锅锋锐锡锣锤锦锭键锯锰镇镜闪闭闯' +
+    '闲闷闹闻阀阁阔队阳阴阵阶际陆陈陕险难雏霁霉韦韩韵顶项顺' +
+    '顽顾顿颁颂预颇颈颊频颗额颠颤飘饱饰馆馈馋驰驶驾骏骑骗骤' +
+    '鲁鲜鸣鸭鹅鹤鹰黄'
   );
 
   const NON_CHINESE_LANG_PREFIX = /^(ja|ko)\b/i;
+  const SIMPLIFIED_LANG_PREFIX = /^zh-(?:Hans|CN|SG|MY)\b/i;
+  const TRADITIONAL_LANG_PREFIX = /^zh-(?:Hant|TW|HK|MO)\b/i;
 
-  SK.isTraditionalChinese = function isTraditionalChinese(text) {
+  SK.isSimplifiedChinese = function isSimplifiedChinese(text) {
     const htmlLang = document.documentElement.lang || '';
     if (NON_CHINESE_LANG_PREFIX.test(htmlLang)) return false;
 
@@ -41,14 +72,15 @@
 
     if (kanaCount > 0 && kanaCount / lettersOnly.length > 0.05) return false;
     if (cjkCount / lettersOnly.length < 0.5) return false;
-    if (cjkCount > 0 && simpCount / cjkCount >= 0.2) return false;
-    return true;
+    if (TRADITIONAL_LANG_PREFIX.test(htmlLang)) return false;
+    if (SIMPLIFIED_LANG_PREFIX.test(htmlLang)) return true;
+    return cjkCount > 0 && simpCount / cjkCount >= 0.05;
   };
 
   function isCandidateText(el) {
     const text = el.innerText?.trim();
     if (!text || text.length < 2) return false;
-    if (SK.isTraditionalChinese(text)) return false;
+    if (SK.isSimplifiedChinese(text)) return false;
     if (!/[\p{L}]/u.test(text)) return false;
     return true;
   }
@@ -126,10 +158,10 @@
         n = n.nextSibling;
       }
       const trimmed = text.trim();
-      // v1.2.0: 已翻譯成繁中的 fragment 不再重複收集
+      // v1.2.0: 已翻譯成中文的 fragment 不再重複收集
       // （fragment 注入後父元素不帶 data-shinkansen-translated，
       //   若不在此過濾，SPA observer rescan 會無限迴圈）
-      if (trimmed.length >= 2 && SK.isTraditionalChinese(trimmed)) {
+      if (trimmed.length >= 2 && SK.isSimplifiedChinese(trimmed)) {
         runStart = null;
         runEnd = null;
         return;

@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-Hant-TW">
+<html lang="zh-Hans-CN">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Shinkansen — 隱私權政策</title>
+  <title>LHFY — 隐私政策</title>
   <style>
     :root {
       --bg: #fdfdfd;
@@ -25,7 +25,7 @@
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans SC", sans-serif;
       background: var(--bg);
       color: var(--fg);
       line-height: 1.75;
@@ -82,86 +82,82 @@
   </style>
 </head>
 <body>
-  <h1>Shinkansen 隱私權政策</h1>
-  <p class="subtitle">最後更新：2026 年 4 月 10 日</p>
+  <h1>LHFY 隐私政策</h1>
+  <p class="subtitle">个人自用版</p>
 
   <div class="highlight">
-    <strong>簡短版：</strong>Shinkansen 不會收集、儲存或傳送任何個人資料到我們的伺服器。您的所有設定與資料都只存在您自己的瀏覽器中。
+    <strong>简短版：</strong>LHFY 不会收集、存储或传送任何个人数据到我们的服务器。您的所有设置与数据都只存在您自己的浏览器中。
   </div>
 
-  <h2>1. 關於 Shinkansen</h2>
-  <p>Shinkansen 是一款 Chrome 擴充功能，透過 Google Gemini API 將外語網頁翻譯成台灣繁體中文。本擴充功能需要使用者自行提供 Google Gemini API Key 才能運作。</p>
+  <h2>1. 关于 LHFY</h2>
+  <p>LHFY 是一款 Chrome 扩展，默认通过 DeepSeek API 将外语网页翻译成简体中文，并保留 Gemini 作为备用引擎。本扩展需要用户自行提供对应 API Key 才能运行。</p>
 
-  <h2>2. 我們收集哪些資料</h2>
+  <h2>2. 我们收集哪些数据</h2>
 
   <div class="highlight">
-    <strong>我們不收集任何資料。</strong>Shinkansen 沒有自己的伺服器，不會將您的任何資訊傳送給開發者。
+    <strong>我们不收集任何数据。</strong>LHFY 没有自己的服务器，不会将您的任何信息传送给开发者。
   </div>
 
-  <h2>3. 本地儲存的資料</h2>
-  <p>以下資料儲存在您的瀏覽器本機，開發者無法存取：</p>
+  <h2>3. 本地存储的数据</h2>
+  <p>以下数据存储在您的浏览器本机，开发者无法访问：</p>
 
   <section>
     <h3>API Key</h3>
-    <p>您提供的 Google Gemini API Key 儲存在瀏覽器的 <code>chrome.storage.local</code> 中，僅用於向 Google Gemini API 發送翻譯請求。此金鑰不會傳送到 Google 以外的任何地方。</p>
+    <p>您提供的 DeepSeek API Key 与 Gemini API Key 存储在浏览器的 <code>chrome.storage.local</code> 中，仅用于向您选择的模型 API 发送翻译请求。密钥不会传送到开发者服务器。</p>
   </section>
 
   <section>
-    <h3>使用者偏好設定</h3>
-    <p>翻譯相關設定（模型選擇、溫度參數、自動翻譯網站名單、術語表等）儲存在 <code>chrome.storage.sync</code>，僅透過 Chrome 的內建同步機制在您自己的裝置之間同步。</p>
+    <h3>用户偏好设置</h3>
+    <p>翻译相关设置（模型选择、温度参数、自动翻译网站名单、术语表等）存储在 <code>chrome.storage.sync</code>，仅通过 Chrome 的内置同步机制在您自己的设备之间同步。</p>
   </section>
 
   <section>
-    <h3>翻譯快取</h3>
-    <p>已翻譯過的文字段落會快取在 <code>chrome.storage.local</code>，以避免重複呼叫 API。快取在擴充功能版本更新時自動清除。</p>
+    <h3>翻译缓存</h3>
+    <p>已翻译过的文字段落会缓存在 <code>chrome.storage.local</code>，以避免重复调用 API。缓存会在扩展版本更新时自动清除。</p>
   </section>
 
   <section>
-    <h3>用量統計</h3>
-    <p>API 呼叫次數與 token 用量記錄在瀏覽器本機的 IndexedDB 中，用於在設定頁面顯示用量圖表。這些資料不會離開您的瀏覽器。</p>
+    <h3>用量统计</h3>
+    <p>API 调用次数与 token 用量记录在浏览器本机的 IndexedDB 中，用于在设置页面显示用量图表。这些数据不会离开您的浏览器。</p>
   </section>
 
-  <h2>4. 傳送到第三方的資料</h2>
-  <p>Shinkansen 唯一的對外網路連線是向 <strong>Google Gemini API</strong>（<code>generativelanguage.googleapis.com</code>）發送翻譯請求。每次翻譯時，以下資訊會傳送至 Google：</p>
-  <p>您的 Gemini API Key（作為身份驗證）、待翻譯的網頁文字段落，以及翻譯系統提示詞。</p>
-  <p>這些資料的處理受 <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google 隱私權政策</a>與 <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener">Gemini API 服務條款</a>規範。建議您在使用前閱讀相關條款。</p>
+  <h2>4. 传送到第三方的数据</h2>
+  <p>LHFY 的对外网络连接包括向 <strong>DeepSeek API</strong>（<code>api.deepseek.com</code>）、可选的 <strong>Google Gemini API</strong>（<code>generativelanguage.googleapis.com</code>）或 Google Translate 端点发送翻译请求。每次翻译时，以下信息会传送至所选服务：</p>
+  <p>您的对应 API Key（作为身份验证，Google Translate 免费端点除外）、待翻译的网页文字段落，以及翻译系统提示词。</p>
+  <p>这些数据的处理受对应服务提供方的隐私政策与服务条款规范。建议您在使用前阅读相关条款。</p>
 
-  <h2>5. 我們不做的事</h2>
-  <p>Shinkansen 不會追蹤您的瀏覽紀錄或瀏覽行為、不會收集個人識別資訊、不會將資料傳送到開發者或任何第三方伺服器（Google Gemini API 除外）、不會顯示廣告或使用分析追蹤工具、不會販售或分享您的任何資料。</p>
+  <h2>5. 我们不做的事</h2>
+  <p>LHFY 不会追踪您的浏览记录或浏览行为、不会收集个人识别信息、不会将数据传送到开发者服务器、不会显示广告或使用分析追踪工具、不会出售或分享您的任何数据。</p>
 
-  <h2>6. 權限說明</h2>
-  <p>本擴充功能要求以下 Chrome 權限：</p>
+  <h2>6. 权限说明</h2>
+  <p>本扩展要求以下 Chrome 权限：</p>
 
   <section>
-    <h3><code>&lt;all_urls&gt;</code>（存取所有網站）</h3>
-    <p>翻譯功能需要讀取並修改任意網頁的文字內容，因此需要此權限。擴充功能只在您主動觸發翻譯（或開啟自動翻譯的網域）時才會介入頁面。</p>
+    <h3><code>&lt;all_urls&gt;</code>（访问所有网站）</h3>
+    <p>翻译功能需要读取并修改任意网页的文字内容，因此需要此权限。扩展只在您主动触发翻译（或开启自动翻译的域名）时才会介入页面。</p>
   </section>
 
   <section>
-    <h3><code>storage</code>（本地儲存）</h3>
-    <p>用於儲存設定、API Key 與翻譯快取。</p>
+    <h3><code>storage</code>（本地存储）</h3>
+    <p>用于存储设置、API Key 与翻译缓存。</p>
   </section>
 
   <section>
     <h3><code>activeTab</code> 與 <code>scripting</code></h3>
-    <p>用於在使用者啟動翻譯時，將翻譯腳本注入當前頁面。</p>
+    <p>用于在用户启动翻译时，将翻译脚本注入当前页面。</p>
   </section>
 
-  <h2>7. 資料安全</h2>
-  <p>您的 API Key 存放在 Chrome 的本地儲存區，受瀏覽器沙盒保護。我們建議您不要將 API Key 分享給他人，並在 Google AI Studio 中為您的 Key 設定適當的用量限制。</p>
+  <h2>7. 数据安全</h2>
+  <p>您的 API Key 存放在 Chrome 的本地存储区，受浏览器沙盒保护。我们建议您不要将 API Key 分享给他人，并在 Google AI Studio 中为您的 Key 设置适当的用量限制。</p>
 
-  <h2>8. 兒童隱私</h2>
-  <p>Shinkansen 並非針對 13 歲以下兒童設計。我們不會刻意收集兒童的個人資訊。</p>
+  <h2>8. 儿童隐私</h2>
+  <p>LHFY 并非针对 13 岁以下儿童设计。我们不会刻意收集儿童的个人信息。</p>
 
-  <h2>9. 政策變更</h2>
-  <p>若本隱私權政策有重大變更，將隨擴充功能更新一併公告。您可以在本頁面查看最新版本。</p>
-
-  <h2>10. 聯絡方式</h2>
-  <p>如果您對本隱私權政策有任何疑問，歡迎透過以下方式聯絡：</p>
-  <p>Twitter (X)：<a href="https://x.com/jimmy_su" target="_blank" rel="noopener">@jimmy_su</a></p>
+  <h2>9. 政策变更</h2>
+  <p>若本隐私政策有重大变更，将随扩展更新一并公告。您可以在本页面查看最新版本。</p>
 
   <footer>
-    <p>&copy; 2026 Shinkansen. 本隱私權政策適用於 Shinkansen Chrome 擴充功能。</p>
+    <p>本隐私政策适用于此个人自用版 LHFY Chrome 扩展。</p>
   </footer>
 </body>
 </html>

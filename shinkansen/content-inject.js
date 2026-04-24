@@ -1,4 +1,4 @@
-// content-inject.js — Shinkansen DOM 注入
+// content-inject.js — LHFY DOM 注入
 // 負責把翻譯結果注入回 DOM：resolveWriteTarget、injectIntoTarget、
 // replaceNodeInPlace、replaceTextInPlace、plainTextFallback、fragment 注入。
 

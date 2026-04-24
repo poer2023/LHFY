@@ -1,4 +1,4 @@
-// tier-limits.js — Gemini API 各層級 rate limit 對照表
+// tier-limits.js — API rate limit 对照表
 //
 // 資料來源：ai.google.dev/gemini-api/docs/rate-limits 與 2026 年 Q1 業界整理
 // 快照時間：2026-04（v0.35 當下）
@@ -22,16 +22,22 @@
 // Unlimited RPD 以 Infinity 表示，rate limiter 的比較邏輯可正確處理。
 export const TIER_LIMITS = {
   free: {
+    'deepseek-v4-flash':               { rpm: 60,   tpm: 1_000_000, rpd: 1000 },
+    'deepseek-v4-pro':                 { rpm: 60,   tpm: 1_000_000, rpd: 1000 },
     'gemini-3-flash-preview':        { rpm: 10,   tpm: 250_000,   rpd: 250 },
     'gemini-3.1-flash-lite-preview': { rpm: 15,   tpm: 250_000,   rpd: 1_000 },
     'gemini-3.1-pro-preview':        { rpm: 5,    tpm: 250_000,   rpd: 100 },
   },
   tier1: {
+    'deepseek-v4-flash':               { rpm: 60,   tpm: 1_000_000, rpd: 1000 },
+    'deepseek-v4-pro':                 { rpm: 60,   tpm: 1_000_000, rpd: 1000 },
     'gemini-3-flash-preview':        { rpm: 1000, tpm: 2_000_000, rpd: 10_000 },
     'gemini-3.1-flash-lite-preview': { rpm: 4000, tpm: 4_000_000, rpd: 150_000 },
     'gemini-3.1-pro-preview':        { rpm: 225,  tpm: 2_000_000, rpd: 250 },
   },
   tier2: {
+    'deepseek-v4-flash':               { rpm: 60,    tpm: 1_000_000,  rpd: 1000 },
+    'deepseek-v4-pro':                 { rpm: 60,    tpm: 1_000_000,  rpd: 1000 },
     'gemini-3-flash-preview':        { rpm: 2000,  tpm: 3_000_000,  rpd: 100_000 },
     'gemini-3.1-flash-lite-preview': { rpm: 10000, tpm: 10_000_000, rpd: 350_000 },
     'gemini-3.1-pro-preview':        { rpm: 1000,  tpm: 5_000_000,  rpd: 50_000 },
@@ -49,7 +55,10 @@ const FALLBACK_LIMITS = { rpm: 60, tpm: 1_000_000, rpd: 1000 };
  */
 export function getLimitsForSettings(settings) {
   const tier = settings?.tier || 'tier1';
-  const model = settings?.geminiConfig?.model || 'gemini-3-flash-preview';
+  const primaryEngine = settings?.primaryEngine || 'deepseek';
+  const model = primaryEngine === 'gemini'
+    ? (settings?.geminiConfig?.model || 'gemini-3-flash-preview')
+    : (settings?.deepseekConfig?.model || 'deepseek-v4-flash');
   const tierTable = TIER_LIMITS[tier];
   const base = (tierTable && tierTable[model]) || FALLBACK_LIMITS;
 

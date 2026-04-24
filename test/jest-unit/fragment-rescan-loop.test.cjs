@@ -8,12 +8,12 @@
  *
  * 根因：fragment 類型的翻譯單位注入後，父元素不帶 data-shinkansen-translated，
  *       collectParagraphs 的 extractInlineFragments 在 rescan 時重新收集
- *       已翻成繁中的 fragment（CJK 字元通過 regex 檢查），形成無限迴圈。
+ *       已翻成简中的 fragment（CJK 字元通過 regex 檢查），形成無限迴圈。
  *
- * 修法：extractInlineFragments 的 flushRun() 新增 isTraditionalChinese 過濾，
- *       已翻成繁中的 inline run 不再被收集為翻譯單位。
+ * 修法：extractInlineFragments 的 flushRun() 新增 isSimplifiedChinese 過濾，
+ *       已翻成简中的 inline run 不再被收集為翻譯單位。
  *
- * 結構通則：任何含 block 後代的 block 元素，其 inline run 翻譯成繁中後，
+ * 結構通則：任何含 block 後代的 block 元素，其 inline run 翻譯成简中後，
  *           不應在後續 collectParagraphs 呼叫中被重新收集。
  */
 
@@ -55,12 +55,12 @@ describe('v1.2.0: fragment rescan 無限迴圈', () => {
     expect(fragmentUnits.length).toBeGreaterThan(0);
   });
 
-  test('繁中 inline run 不被收集為 fragment（v1.2.0 修復）', () => {
+  test('简中 inline run 不被收集為 fragment（v1.5.0 调整）', () => {
     env = createEnv({
       html: `<!DOCTYPE html><html lang="en"><head></head><body>
         <ul>
           <li id="parent">
-            這是已經翻譯成繁體中文的文字，裡面有足夠多的中文字元可以被偵測到，不應該再被收集。
+            这是已经翻译成简体中文的文字，里面有足够多的中文字符可以被检测到，不应该再被收集。
             <p>This is an English paragraph inside the parent.</p>
           </li>
         </ul>
@@ -76,7 +76,7 @@ describe('v1.2.0: fragment rescan 無限迴圈', () => {
     expect(fragmentUnits.length).toBe(0);
   });
 
-  test('模擬翻譯→rescan：注入繁中後 fragment 不再被重新收集', () => {
+  test('模擬翻譯→rescan：注入简中後 fragment 不再被重新收集', () => {
     env = createEnv({
       html: `<!DOCTYPE html><html lang="en"><head></head><body>
         <ul>
@@ -96,7 +96,7 @@ describe('v1.2.0: fragment rescan 無限迴圈', () => {
     const frags1 = units1.filter(u => u.kind === 'fragment' && u.el.id === 'wiki-section');
     expect(frags1.length).toBeGreaterThan(0);
 
-    // 模擬翻譯注入：把 inline run 的文字節點替換成繁中
+    // 模擬翻譯注入：把 inline run 的文字節點替換成简中
     const frag = frags1[0];
     const parent = frag.el;
     let textNode = null;
@@ -107,9 +107,9 @@ describe('v1.2.0: fragment rescan 無限迴圈', () => {
       }
     }
     expect(textNode).not.toBeNull();
-    textNode.textContent = '新幹線是日本的高速鐵路網絡，由各地的日本鐵路公司營運，以快速和準時聞名於世。';
+    textNode.textContent = '新干线是日本的高速铁路网络，由各地的日本铁路公司运营，以快速和准时闻名于世。';
 
-    // 第二次收集（模擬 SPA observer rescan）：繁中 fragment 不應被重新收集
+    // 第二次收集（模擬 SPA observer rescan）：简中 fragment 不應被重新收集
     const units2 = SK.collectParagraphs();
     const frags2 = units2.filter(u => u.kind === 'fragment' && u.el.id === 'wiki-section');
     expect(frags2.length).toBe(0);

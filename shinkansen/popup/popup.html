@@ -1,50 +1,50 @@
 <!DOCTYPE html>
-<html lang="zh-Hant">
+<html lang="zh-Hans">
 <head>
   <meta charset="UTF-8">
-  <title>Shinkansen</title>
+  <title>LHFY</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
   <header>
-    <h1>🚄 Shinkansen</h1>
+    <h1><img src="../icons/icon-32.png" alt="" class="brand-icon">LHFY</h1>
     <span class="version" id="version"></span>
   </header>
 
   <main>
-    <button id="translate-btn" class="primary">翻譯本頁</button>
-    <button id="edit-btn" class="secondary" hidden>編輯譯文</button>
+    <button id="translate-btn" class="primary">翻译本页</button>
+    <button id="edit-btn" class="secondary" hidden>编辑译文</button>
 
     <div class="row">
-      <label for="auto">自動翻譯指定網站</label>
+      <label for="auto">自动翻译指定网站</label>
       <input type="checkbox" id="auto">
     </div>
 
-    <!-- v1.2.12: 只在 YouTube 頁面時顯示 -->
+    <!-- v1.2.12: 只在 YouTube 页面时显示 -->
     <div class="row" id="yt-subtitle-row" hidden>
-      <label for="yt-subtitle-toggle">YouTube 字幕翻譯</label>
+      <label for="yt-subtitle-toggle">YouTube 字幕翻译</label>
       <input type="checkbox" id="yt-subtitle-toggle">
     </div>
 
     <div class="row">
-      <label for="glossary-toggle">術語表一致化</label>
+      <label for="glossary-toggle">术语表一致化</label>
       <input type="checkbox" id="glossary-toggle">
     </div>
 
     <div class="cache-row">
-      <span id="cache-info" class="cache-info">快取：讀取中…</span>
-      <button id="clear-cache-btn" class="link small">清除快取</button>
+      <span id="cache-info" class="cache-info">缓存：读取中…</span>
+      <button id="clear-cache-btn" class="link small">清除缓存</button>
     </div>
 
     <div class="cache-row">
-      <span id="usage-info" class="cache-info">累計費用：讀取中…</span>
+      <span id="usage-info" class="cache-info">累计费用：读取中…</span>
     </div>
 
-    <div id="status" class="status">狀態：就緒</div>
+    <div id="status" class="status">状态：就绪</div>
   </main>
 
   <footer>
-    <button id="options-btn" class="link">設定</button>
+    <button id="options-btn" class="link">设置</button>
     <span id="shortcut-hint" class="hint"></span>
   </footer>
 

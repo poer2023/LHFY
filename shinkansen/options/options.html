@@ -1,152 +1,92 @@
 <!DOCTYPE html>
-<html lang="zh-Hant">
+<html lang="zh-Hans">
 <head>
   <meta charset="UTF-8">
-  <title>Shinkansen 設定</title>
+  <title>LHFY 设置</title>
   <link rel="stylesheet" href="options.css">
 </head>
 <body>
-  <!-- v0.94: 儲存狀態提示條（fixed 在頁面頂端） -->
+  <!-- v0.94: 保存状态提示条（fixed 在页面顶端） -->
   <div id="save-bar" class="save-bar" hidden></div>
 
   <div class="container">
-    <h1>🚄 Shinkansen</h1>
-    <p class="muted">功能介紹與使用說明請參考 <a href="https://github.com/jimmysu0309/shinkansen#readme" target="_blank" rel="noopener">README</a></p>
+    <h1 class="brand-block">
+      <img src="../icons/lhfy-logo.png" alt="LHFY" class="brand-logo">
+    </h1>
 
-    <!-- v0.86: Tab 切換列（v1.0.28: 設定拆為一般設定 + Gemini；v1.0.29: 新增術語表） -->
+    <!-- v0.86: Tab 切换列（v1.0.28: 设置拆为常规设置 + Gemini；v1.0.29: 新增术语表） -->
     <nav class="tab-bar">
-      <button class="tab-btn active" data-tab="settings">一般設定</button>
-      <button class="tab-btn" data-tab="gemini">Gemini</button>
-      <button class="tab-btn" data-tab="glossary">術語表</button>
+      <button class="tab-btn active" data-tab="settings">常规设置</button>
+      <button class="tab-btn" data-tab="gemini">模型</button>
+      <button class="tab-btn" data-tab="shortcuts">快捷键</button>
+      <button class="tab-btn" data-tab="selection">划词翻译</button>
+      <button class="tab-btn" data-tab="glossary">术语表</button>
       <button class="tab-btn" data-tab="youtube">YouTube 字幕</button>
-      <button class="tab-btn" data-tab="usage">用量紀錄</button>
+      <button class="tab-btn" data-tab="usage">用量记录</button>
       <button class="tab-btn" data-tab="log">Debug</button>
     </nav>
 
-    <!-- ═══ 一般設定分頁 ═══ -->
-    <div id="tab-settings" class="tab-panel active">
+    <!-- ═══ 常规设置分页 ═══ -->
+    <div id="tab-settings" class="tab-panel active" data-title="常规设置">
 
-    <section>
-      <h2>Gemini API Key</h2>
+    <section class="form-grid three">
+      <h2>基础</h2>
       <label>
-        API Key
-        <div class="api-key-row">
-          <input type="password" id="apiKey" placeholder="貼上您的 Gemini API Key">
-          <button type="button" id="toggle-api-key" class="ghost-btn" aria-label="顯示 API Key">顯示</button>
-        </div>
-        <small class="muted">還沒有 API Key？請參考 <a href="https://github.com/jimmysu0309/shinkansen/blob/main/API-KEY-SETUP.md" target="_blank" rel="noopener">Gemini API Key 申請教學</a>（含帳單設定等容易遺漏的步驟）</small>
+        主模型
+        <select id="primaryModelChoice">
+          <option value="deepseek:deepseek-v4-flash">DeepSeek V4 Flash</option>
+          <option value="deepseek:deepseek-v4-pro">DeepSeek V4 Pro</option>
+          <option value="gemini:gemini-3-flash-preview">Gemini 3 Flash</option>
+          <option value="gemini:gemini-3.1-flash-lite-preview">Gemini 3.1 Flash Lite</option>
+          <option value="gemini:gemini-3.1-pro-preview">Gemini 3.1 Pro</option>
+        </select>
       </label>
-    </section>
-
-    <section>
-      <h2>翻譯快速鍵</h2>
-      <p class="muted">
-        三組可自訂的翻譯預設，對應三個快速鍵。依網頁內容選擇不同引擎或模型（例如文學性強用最強模型、一般網頁用最省錢）。
-        已翻譯狀態下按任一快速鍵都會還原原文；翻譯中按任一快速鍵則取消翻譯。
-        鍵位可至 <a href="#" id="open-shortcuts">chrome://extensions/shortcuts</a> 變更。
-      </p>
-      <div class="preset-cards">
-        <div class="preset-card" data-slot="1">
-          <div class="preset-card-header">
-            <strong>預設 1</strong>
-            <span class="preset-key" id="preset-key-1">—</span>
-          </div>
-          <label>
-            標籤
-            <input type="text" id="preset-label-1" maxlength="12" placeholder="Flash Lite">
-          </label>
-          <label>
-            翻譯引擎
-            <select id="preset-engine-1">
-              <option value="gemini">Gemini（AI 翻譯）</option>
-              <option value="google">Google Translate（免費機器翻譯）</option>
-            </select>
-          </label>
-          <label class="preset-model-label" id="preset-model-row-1">
-            Gemini 模型
-            <select id="preset-model-1">
-              <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview（$0.10 / $0.30）</option>
-              <option value="gemini-3-flash-preview">gemini-3-flash-preview（$0.50 / $3.00）</option>
-              <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview（$2.00 / $12.00）</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="preset-card" data-slot="2">
-          <div class="preset-card-header">
-            <strong>預設 2</strong>
-            <span class="preset-key" id="preset-key-2">—</span>
-          </div>
-          <label>
-            標籤
-            <input type="text" id="preset-label-2" maxlength="12" placeholder="Flash">
-          </label>
-          <label>
-            翻譯引擎
-            <select id="preset-engine-2">
-              <option value="gemini">Gemini（AI 翻譯）</option>
-              <option value="google">Google Translate（免費機器翻譯）</option>
-            </select>
-          </label>
-          <label class="preset-model-label" id="preset-model-row-2">
-            Gemini 模型
-            <select id="preset-model-2">
-              <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview（$0.10 / $0.30）</option>
-              <option value="gemini-3-flash-preview">gemini-3-flash-preview（$0.50 / $3.00）</option>
-              <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview（$2.00 / $12.00）</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="preset-card" data-slot="3">
-          <div class="preset-card-header">
-            <strong>預設 3</strong>
-            <span class="preset-key" id="preset-key-3">—</span>
-          </div>
-          <label>
-            標籤
-            <input type="text" id="preset-label-3" maxlength="12" placeholder="Google MT">
-          </label>
-          <label>
-            翻譯引擎
-            <select id="preset-engine-3">
-              <option value="gemini">Gemini（AI 翻譯）</option>
-              <option value="google">Google Translate（免費機器翻譯）</option>
-            </select>
-          </label>
-          <label class="preset-model-label" id="preset-model-row-3">
-            Gemini 模型
-            <select id="preset-model-3">
-              <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview（$0.10 / $0.30）</option>
-              <option value="gemini-3-flash-preview">gemini-3-flash-preview（$0.50 / $3.00）</option>
-              <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview（$2.00 / $12.00）</option>
-            </select>
-          </label>
-        </div>
-      </div>
-    </section>
-
-    <section>
-      <h2>網域規則</h2>
       <label>
-        自動翻譯網站（每行一個網域，進入時自動翻譯）
+        备用模型
+        <select id="backupModelChoice">
+          <option value="gemini:gemini-3-flash-preview">Gemini 3 Flash</option>
+          <option value="deepseek:deepseek-v4-flash">DeepSeek V4 Flash</option>
+          <option value="deepseek:deepseek-v4-pro">DeepSeek V4 Pro</option>
+          <option value="gemini:gemini-3.1-flash-lite-preview">Gemini 3.1 Flash Lite</option>
+          <option value="gemini:gemini-3.1-pro-preview">Gemini 3.1 Pro</option>
+        </select>
+      </label>
+      <label>
+        母语
+        <select id="nativeLanguage">
+          <option value="zh-CN">简体中文（默认）</option>
+          <option value="en">英文</option>
+          <option value="ja">日文</option>
+          <option value="zh-TW">繁体中文</option>
+          <option value="ko">韩文</option>
+          <option value="fr">法文</option>
+          <option value="es">西班牙文</option>
+        </select>
+      </label>
+      <input type="hidden" id="primaryEngine" value="deepseek">
+    </section>
+
+    <section hidden>
+      <h2>域名规则</h2>
+      <label>
+        自动翻译网站（每行一个域名，进入时自动翻译）
         <textarea id="whitelist" rows="4" placeholder="en.wikipedia.org&#10;medium.com"></textarea>
       </label>
     </section>
 
-    <section>
-      <h2>語言偵測</h2>
+    <section hidden>
+      <h2>语言检测</h2>
       <label class="switch">
-        <input type="checkbox" id="skipTraditionalChinesePage" checked>
-        <span>跳過繁體中文網頁</span>
+        <input type="checkbox" id="skipSimplifiedChinesePage" checked>
+        <span>跳过简体中文网页</span>
       </label>
-      <small class="muted">開啟時，若整頁文字以繁體中文為主，按翻譯會直接跳過。關閉後仍會逐段跳過中文段落，只翻譯外語內容。Gmail 等介面為中文但信件多為英文的網站，建議關閉此選項</small>
+      <small class="muted">开启时，若整页文字以简体中文为主，按翻译会直接跳过。关闭后仍会逐段跳过简体中文段落，只翻译外语内容。Gmail 等界面为简体中文但正文多为英文的网站，建议关闭此选项</small>
     </section>
 
-    <section>
-      <h2>翻譯進度通知</h2>
+    <section hidden>
+      <h2>翻译进度通知</h2>
       <label>
-        顯示位置
+        显示位置
         <select id="toastPosition">
           <option value="bottom-right">右下角</option>
           <option value="bottom-left">左下角</option>
@@ -157,281 +97,504 @@
       <label>
         通知透明度 <span id="toastOpacityLabel">70</span>%
         <input type="range" id="toastOpacity" min="10" max="100" step="10" value="70">
-        <small class="muted">如果覺得太搶眼，可以往左拉降低不透明度，讓通知變淡一點</small>
+        <small class="muted">如果觉得太抢眼，可以往左拉降低不透明度，让通知变淡一点</small>
       </label>
       <label class="toggle">
         <input type="checkbox" id="toastAutoHide" checked>
-        翻譯完成後自動關閉通知
-        <small class="muted">開啟時翻譯完成的通知會在 5 秒後自動消失；關閉時需手動點擊關閉</small>
+        翻译完成后自动关闭通知
+        <small class="muted">开启时翻译完成的通知会在 5 秒后自动消失；关闭时需手动点击关闭</small>
       </label>
     </section>
 
-    <section>
-      <h2>匯入 / 匯出設定</h2>
-      <p class="muted">匯出為 JSON 檔案備份，或從檔案匯入還原（API Key 不包含在匯出入範圍）</p>
+    <section hidden>
+      <h2>数据</h2>
       <div class="btn-row">
-        <button id="export-settings" class="secondary">匯出設定</button>
-        <button id="import-file" class="secondary">匯入設定</button>
+        <button id="export-settings" class="secondary">导出设置</button>
+        <button id="import-file" class="secondary">导入设置</button>
+        <button id="reset-defaults" class="secondary">恢复默认设置</button>
         <input type="file" id="import-input" accept="application/json" hidden>
       </div>
     </section>
 
-    <section>
-      <h2>回復預設設定</h2>
-      <p class="muted">將所有設定（模型、參數、計價、網域規則、系統提示等）還原為預設值。<strong>API Key 會被保留</strong>，不需要重填。翻譯快取與累計使用統計也不會受影響（請分別在 Popup 點「清除快取」與「重置統計」處理）。</p>
-      <button id="reset-defaults" class="secondary">回復預設設定</button>
-    </section>
-
     <div class="actions">
-      <button id="save" class="primary">儲存設定</button>
+      <button id="save" class="primary">保存设置</button>
       <span id="save-status"></span>
     </div>
 
-    <section class="license-section">
-      <h2>授權資訊</h2>
-      <p>Shinkansen 採用 <strong>Elastic License 2.0 (ELv2)</strong> 授權。</p>
-      <p>你可以自由查看原始碼、學習、修改、自己使用，但<strong>不能把 Shinkansen（或改寫版本）包成服務拿去賣</strong>。</p>
-      <p class="muted">完整條款請見擴充功能目錄內的 LICENSE 檔案，或參閱 <a href="https://www.elastic.co/licensing/elastic-license" target="_blank" rel="noopener">Elastic License 2.0 官方全文</a>。</p>
-      <p class="muted">作者：Jimmy Su ・ Twitter (X)：<a href="https://x.com/jimmy_su" target="_blank" rel="noopener">@jimmy_su</a></p>
-    </section>
-
     </div><!-- /tab-settings -->
 
-    <!-- ═══ Gemini 分頁（v1.0.28 從設定拆出） ═══ -->
-    <div id="tab-gemini" class="tab-panel">
+    <!-- ═══ 快捷键分页 ═══ -->
+    <div id="tab-shortcuts" class="tab-panel" data-title="快捷键">
 
     <section>
-      <h2>Gemini 模型與參數</h2>
+      <h2>网页翻译快捷键</h2>
+      <input type="hidden" id="preset-label-2" value="快捷翻译">
+      <div class="settings-inline-row shortcut-settings-row">
+        <div class="section-toolbar shortcut-key-controls">
+          <button type="button" id="open-shortcuts" class="secondary">修改键位</button>
+          <span class="preset-key inline-key" id="preset-key-2">—</span>
+        </div>
+        <label>
+          翻译引擎
+          <select id="preset-engine-2">
+            <option value="deepseek">DeepSeek</option>
+            <option value="gemini">Gemini</option>
+            <option value="google">Google Translate</option>
+          </select>
+        </label>
+        <label class="preset-model-label" id="preset-model-row-2">
+          模型
+          <select id="preset-model-2">
+            <option value="deepseek-v4-flash">deepseek-v4-flash</option>
+            <option value="deepseek-v4-pro">deepseek-v4-pro</option>
+            <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview</option>
+            <option value="gemini-3-flash-preview">gemini-3-flash-preview</option>
+            <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview</option>
+          </select>
+        </label>
+      </div>
+      <div hidden>
+        <span id="preset-key-1">—</span>
+        <span id="preset-key-3">—</span>
+        <input type="hidden" id="preset-label-1" value="备用 1">
+        <input type="hidden" id="preset-label-3" value="备用 3">
+        <select id="preset-engine-1">
+          <option value="deepseek">DeepSeek</option>
+          <option value="gemini">Gemini</option>
+          <option value="google">Google Translate</option>
+        </select>
+        <label id="preset-model-row-1">
+          <select id="preset-model-1">
+            <option value="deepseek-v4-flash">deepseek-v4-flash</option>
+            <option value="deepseek-v4-pro">deepseek-v4-pro</option>
+            <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview</option>
+            <option value="gemini-3-flash-preview">gemini-3-flash-preview</option>
+            <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview</option>
+          </select>
+        </label>
+        <select id="preset-engine-3">
+          <option value="deepseek">DeepSeek</option>
+          <option value="gemini">Gemini</option>
+          <option value="google">Google Translate</option>
+        </select>
+        <label id="preset-model-row-3">
+          <select id="preset-model-3">
+            <option value="deepseek-v4-flash">deepseek-v4-flash</option>
+            <option value="deepseek-v4-pro">deepseek-v4-pro</option>
+            <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview</option>
+            <option value="gemini-3-flash-preview">gemini-3-flash-preview</option>
+            <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <section>
+      <h2>快捷翻译窗口</h2>
+      <div class="settings-inline-row quick-translate-shortcut-row">
+        <div class="section-toolbar shortcut-key-controls">
+          <button type="button" id="open-quick-shortcuts" class="secondary">修改键位</button>
+          <span class="preset-key inline-key" id="quick-translate-key">—</span>
+        </div>
+        <label>
+          默认目标语言
+          <select id="quickTranslateTarget">
+            <option value="en">英文（默认）</option>
+            <option value="zh-CN">简体中文</option>
+            <option value="ja">日文</option>
+            <option value="zh-TW">繁体中文</option>
+            <option value="ko">韩文</option>
+            <option value="fr">法文</option>
+            <option value="es">西班牙文</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <section>
+      <h2>输入框快捷翻译</h2>
+      <div class="settings-inline-row input-translate-row">
+        <label class="switch settings-switch-cell">
+          <input type="checkbox" id="inputTranslateEnabled">
+          <span>连按三下空格翻译输入框内容</span>
+        </label>
+        <label>
+          目标语言
+          <select id="inputTranslateTarget">
+            <option value="en">英文</option>
+            <option value="zh-CN">简体中文</option>
+            <option value="ja">日文</option>
+            <option value="zh-TW">繁体中文</option>
+            <option value="ko">韩文</option>
+            <option value="fr">法文</option>
+            <option value="es">西班牙文</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <div class="actions">
+      <button id="save-shortcuts" class="primary">保存设置</button>
+      <span id="save-shortcuts-status"></span>
+    </div>
+
+    </div><!-- /tab-shortcuts -->
+
+    <!-- ═══ 划词翻译分页 ═══ -->
+    <div id="tab-selection" class="tab-panel" data-title="划词翻译">
+
+    <section>
+      <h2>划词翻译</h2>
+      <label class="switch">
+        <input type="checkbox" id="selectionTranslateEnabled">
+        <span>启用右键划词翻译</span>
+      </label>
+    </section>
+
+    <section>
+      <h2>目标语言</h2>
+      <div class="sortable-choice-list" id="selection-language-list">
+        <label class="sortable-choice" draggable="true" data-value="zh-CN"><span class="drag-handle">⋮⋮</span><input type="checkbox" name="selectionTargetLanguage" value="zh-CN">简体中文</label>
+        <label class="sortable-choice" draggable="true" data-value="en"><span class="drag-handle">⋮⋮</span><input type="checkbox" name="selectionTargetLanguage" value="en">英文</label>
+        <label class="sortable-choice" draggable="true" data-value="ja"><span class="drag-handle">⋮⋮</span><input type="checkbox" name="selectionTargetLanguage" value="ja">日文</label>
+        <label class="sortable-choice" draggable="true" data-value="zh-TW"><span class="drag-handle">⋮⋮</span><input type="checkbox" name="selectionTargetLanguage" value="zh-TW">繁体中文</label>
+        <label class="sortable-choice" draggable="true" data-value="ko"><span class="drag-handle">⋮⋮</span><input type="checkbox" name="selectionTargetLanguage" value="ko">韩文</label>
+        <label class="sortable-choice" draggable="true" data-value="fr"><span class="drag-handle">⋮⋮</span><input type="checkbox" name="selectionTargetLanguage" value="fr">法文</label>
+        <label class="sortable-choice" draggable="true" data-value="es"><span class="drag-handle">⋮⋮</span><input type="checkbox" name="selectionTargetLanguage" value="es">西班牙文</label>
+      </div>
+    </section>
+
+    <section class="form-grid two">
+      <h2>使用模型</h2>
+      <label class="switch">
+        <input type="checkbox" id="selectionModelPrimary" name="selectionModelRole" value="primary">
+        <span>主模型</span>
+      </label>
+      <label class="switch">
+        <input type="checkbox" id="selectionModelBackup" name="selectionModelRole" value="backup">
+        <span>备用模型</span>
+      </label>
+    </section>
+
+    <div class="actions">
+      <button id="save-selection" class="primary">保存设置</button>
+      <span id="save-selection-status"></span>
+    </div>
+
+    </div><!-- /tab-selection -->
+
+    <!-- ═══ 模型分页（主路径 DeepSeek，Gemini 保留备用） ═══ -->
+    <div id="tab-gemini" class="tab-panel" data-title="模型">
+
+    <section class="form-grid provider-row">
+      <h2>DeepSeek 连接</h2>
+      <label>
+        API Key
+        <div class="api-key-row">
+          <input type="password" id="apiKey" placeholder="粘贴您的 DeepSeek API Key">
+          <button type="button" id="toggle-api-key" class="ghost-btn" aria-label="显示 DeepSeek API Key">显示</button>
+        </div>
+      </label>
+      <label>
+        API URL
+        <input type="text" id="deepseekBaseUrl" placeholder="https://api.deepseek.com">
+      </label>
+      <div class="section-toolbar provider-actions">
+        <button type="button" id="test-deepseek" class="secondary">测试连接并获取模型</button>
+        <span id="deepseek-test-status" class="muted"></span>
+      </div>
+      <div class="model-list-result" id="deepseek-model-list" hidden></div>
+    </section>
+
+    <section class="form-grid provider-row">
+      <h2>Gemini 连接</h2>
+      <label>
+        API Key
+        <input type="password" id="geminiApiKey" placeholder="粘贴您的 Gemini API Key，可选">
+      </label>
+      <label>
+        API URL
+        <input type="text" id="geminiBaseUrl" placeholder="https://generativelanguage.googleapis.com/v1beta">
+      </label>
+      <div class="section-toolbar provider-actions">
+        <button type="button" id="test-gemini" class="secondary">测试连接并获取模型</button>
+        <span id="gemini-test-status" class="muted"></span>
+      </div>
+      <div class="model-list-result" id="gemini-model-list" hidden></div>
+    </section>
+
+    <section hidden>
+      <h2>DeepSeek 模型与参数</h2>
       <label>
         模型
         <select id="model">
-          <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview（$0.10 / $0.30）— 翻譯品質普普，不要求最高品質可用</option>
-          <option value="gemini-3-flash-preview">gemini-3-flash-preview（$0.50 / $3.00）— 推薦選擇，翻譯品質高價格便宜</option>
-          <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview（$2.00 / $12.00）— Flash 就夠厲害了，中樂透的話我也無法阻止你用這個最頂的</option>
-          <option value="__custom__">自行輸入模型 ID…</option>
+          <option value="deepseek-v4-flash">deepseek-v4-flash（¥1.00 / ¥0.200 cache / ¥2.00）— 默认，普通网页翻译优先使用</option>
+          <option value="deepseek-v4-pro">deepseek-v4-pro（¥12.00 / ¥1.00 cache / ¥24.00）— 更强，适合长文或难译内容</option>
+          <option value="__custom__">自行输入模型 ID…</option>
         </select>
         <div id="custom-model-row" class="custom-model-row" hidden>
-          <input type="text" id="custom-model-input" placeholder="輸入 Gemini API 模型 ID，例如 gemini-3-pro">
+          <input type="text" id="custom-model-input" placeholder="输入 DeepSeek 模型 ID，例如 deepseek-v4-flash">
         </div>
-        <small class="muted">括號內為 Standard tier 參考價（input / output，每 1M tokens USD）。選「自行輸入」可使用未列出的模型。</small>
+        <small class="muted" id="model-price-hint">括号内为 cache miss input / cache hit input / output，当前按人民币显示（每 1M tokens）。选择“自行输入”可使用未列出的 DeepSeek 模型。</small>
       </label>
       <label>
-        服務層級（Service Tier）— 影響費用與延遲
-        <select id="serviceTier">
-          <option value="DEFAULT">預設（不指定，安全相容）</option>
-          <option value="FLEX">Flex（省 50%，但翻譯速度會明顯變慢）</option>
-          <option value="STANDARD">Standard（原價）</option>
-          <option value="PRIORITY">Priority（優先，更貴）</option>
+        Thinking Mode
+        <select id="thinkingMode">
+          <option value="disabled">关闭（推荐翻译使用）</option>
+          <option value="enabled">开启</option>
         </select>
-        <small class="muted">注意：Service Tier 僅較新模型支援（如 gemini-3-flash-preview），舊模型請用「預設」避免錯誤</small>
+        <small class="muted">翻译默认关闭 thinking，避免输出过程内容并降低延迟；需要更强推理时可开启。</small>
+      </label>
+      <label>
+        Reasoning Effort
+        <select id="reasoningEffort">
+          <option value="high">high</option>
+          <option value="max">max</option>
+        </select>
+        <small class="muted">仅 Thinking Mode 开启时生效。</small>
       </label>
     </section>
 
-    <section>
-      <h2>模型計價（USD）</h2>
-      <p class="muted">用於計算翻譯成本，單位為「每 1M tokens 的美金價格」。切換模型時會自動帶入參考價，你也可以手動修改。請至 <a href="https://ai.google.dev/pricing" target="_blank" rel="noopener">Gemini 官方定價頁</a> 查詢最新費率</p>
+    <section hidden>
+      <h2>Gemini 备用配置</h2>
       <label>
-        Input tokens 單價（USD / 1M tokens）
-        <input type="number" id="inputPerMTok" step="0.01" min="0" placeholder="0.30">
+        Gemini 模型
+        <select id="geminiModel">
+          <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview（¥0.683 / ¥2.05）</option>
+          <option value="gemini-3-flash-preview">gemini-3-flash-preview（¥3.42 / ¥20.49）</option>
+          <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview（¥13.66 / ¥81.96）</option>
+        </select>
       </label>
       <label>
-        Output tokens 單價（USD / 1M tokens）
-        <input type="number" id="outputPerMTok" step="0.01" min="0" placeholder="2.50">
+        Gemini Service Tier
+        <select id="geminiServiceTier">
+          <option value="DEFAULT">默认（不指定）</option>
+          <option value="FLEX">Flex</option>
+          <option value="STANDARD">Standard</option>
+          <option value="PRIORITY">Priority</option>
+        </select>
+        <small class="muted">仅当预设、字幕或主引擎选择 Gemini 时使用；其余 Gemini 参数会保留原设置。</small>
       </label>
     </section>
 
-    <section>
-      <h2>配額（API 用量限制）</h2>
-      <p class="muted">根據你的 Gemini API 付費層級，自動控制請求頻率，避免超出 Google 的使用量限制。你的目前層級與配額可至 <a href="https://aistudio.google.com/rate-limit" target="_blank" rel="noopener">Gemini API Rate Limit</a> 查詢</p>
+    <section hidden>
+      <h2 id="pricing-title">模型计价（按人民币显示）</h2>
+      <p class="muted" id="pricing-description">用于计算翻译成本。当前按人民币显示；DeepSeek 参考价使用中国官网人民币标价，Gemini 参考价按汇率折算显示。切换模型时会自动带入参考价，你也可以手动修改。请至 <a href="https://api-docs.deepseek.com/zh-cn/quick_start/pricing/" target="_blank" rel="noopener">DeepSeek 官方定价页</a> 查询最新费率</p>
       <label>
-        Gemini API 層級
+        <span id="inputPerMTokLabel">Input cache miss 单价（CNY / 1M tokens）</span>
+        <input type="number" id="inputPerMTok" step="0.001" min="0" placeholder="1">
+      </label>
+      <label>
+        <span id="cachedInputPerMTokLabel">Input cache hit 单价（CNY / 1M tokens）</span>
+        <input type="number" id="cachedInputPerMTok" step="0.001" min="0" placeholder="0.2">
+      </label>
+      <label>
+        <span id="outputPerMTokLabel">Output tokens 单价（CNY / 1M tokens）</span>
+        <input type="number" id="outputPerMTok" step="0.001" min="0" placeholder="2">
+      </label>
+      <label>
+        金额显示货币
+        <select id="currencyDisplay">
+          <option value="CNY">人民币（默认）</option>
+          <option value="USD">美元</option>
+        </select>
+        <small class="muted">影响所有金额显示；模型计价输入也会随之切换，保存时仍以原始成本记录。</small>
+      </label>
+      <label id="usdCnyRateRow">
+        USD → CNY 汇率
+        <input type="number" id="usdCnyRate" step="0.001" min="0.001" placeholder="6.83">
+        <small class="muted">切换为人民币显示时使用，可按实际账单汇率手动调整。</small>
+      </label>
+    </section>
+
+    <section hidden>
+      <h2>配额（API 用量限制）</h2>
+      <p class="muted">DeepSeek 官方按服务负载动态限制并发，触发时会返回 429。这里保留本地节流作为保护；如需更精确可选择自定义。</p>
+      <label>
+        本地限流档位
         <select id="tier">
-          <option value="free">Free（免費）</option>
-          <option value="tier1">Tier 1（付費，已啟用 billing）</option>
-          <option value="tier2">Tier 2（累積消費 $250+，首次付款 30 天後）</option>
-          <option value="custom">自訂（手動填入下方三個數字）</option>
+          <option value="free">Free（免费）</option>
+          <option value="tier1">Tier 1（付费，已启用 billing）</option>
+          <option value="tier2">Tier 2（累计消费 ¥1707.50+，首次付款 30 天后）</option>
+          <option value="custom">自定义（手动填入下方三个数字）</option>
         </select>
-        <small class="muted">層級與對應上限見 <a href="https://ai.google.dev/gemini-api/docs/rate-limits" target="_blank" rel="noopener">Gemini API Rate Limits</a>，切換層級時下方數值會自動更新</small>
+        <small class="muted">DeepSeek 目前按动态并发限制处理；非自定义档位使用保守默认值。</small>
       </label>
       <div class="triple">
         <label>
-          RPM（每分鐘請求次數）
+          RPM（每分钟请求次数）
           <input type="number" id="rpm" step="1" min="1" readonly>
         </label>
         <label>
-          TPM（每分鐘 token 數）
+          TPM（每分钟 token 数）
           <input type="number" id="tpm" step="1000" min="1000" readonly>
         </label>
         <label>
-          RPD（每日請求次數）
+          RPD（每日请求次数）
           <input type="number" id="rpd" step="1" min="1" readonly>
         </label>
       </div>
       <label>
-        安全邊際 <span id="safetyMarginLabel">10</span>%
+        安全边际 <span id="safetyMarginLabel">10</span>%
         <input type="range" id="safetyMargin" min="0" max="30" step="5" value="10">
-        <small class="muted">實際使用的上限會乘以（100% − 邊際），避免踩邊觸發 429，預設 10%</small>
+        <small class="muted">实际使用的上限会乘以（100% - 边际），避免踩线触发 429，默认 10%</small>
       </label>
       <label>
-        失敗重試次數
+        失败重试次数
         <input type="number" id="maxRetries" step="1" min="0" max="10">
-        <small class="muted">單批翻譯遇到 API 錯誤（如 429 配額限制）時的最大重試次數，設為 0 表示不重試、失敗即跳過，預設 3 次</small>
+        <small class="muted">单批翻译遇到 API 错误（如 429 配额限制）时的最大重试次数，设为 0 表示不重试、失败即跳过，默认 3 次</small>
       </label>
     </section>
 
-    <section>
-      <h2>LLM 參數微調</h2>
+    <section hidden>
+      <h2>LLM 参数微调</h2>
       <label>
         Temperature
         <input type="number" id="temperature" step="0.1" min="0" max="2">
-        <small class="muted">控制回覆的隨機程度。數字越低翻譯越穩定一致，越高則越有創意但可能偏離原意，範圍 0–2，預設 1.0（Gemini 3 Flash 原廠預設值）</small>
+        <small class="muted">控制回复的随机程度。Thinking Mode 开启时 DeepSeek 会忽略此参数。默认 1.0。</small>
       </label>
       <label>
         Top P
         <input type="number" id="topP" step="0.05" min="0" max="1">
-        <small class="muted">限制模型從機率最高的幾個候選詞中挑選。數字越低結果越集中，越高則用詞越多樣，範圍 0–1，預設 0.95</small>
+        <small class="muted">限制模型从概率最高的几个候选词中挑选。Thinking Mode 开启时 DeepSeek 会忽略此参数。默认 1.0。</small>
       </label>
-      <label>
-        Top K
-        <input type="number" id="topK" step="1" min="1" max="100">
-        <small class="muted">限制每次選詞時最多考慮幾個候選詞。數字越小越精準，越大越多樣，範圍 1–100，預設 40（Gemini 3 Flash 原廠預設值，Pro 系列為 64）</small>
-      </label>
+      <input type="hidden" id="topK">
       <label>
         Max Output Tokens
         <input type="number" id="maxOutputTokens" step="256" min="256">
-        <small class="muted">Gemini 每次回覆的最大 token 數量。數字越大，單批能翻譯的內容越多，但也會消耗更多費用，上限 65,535，預設 8,192，一般不需要調整</small>
+        <small class="muted">DeepSeek 每次回复的最大 token 数量。数字越大，单批能翻译的内容越多，但也会消耗更多费用，默认 8192，一般不需要调整。</small>
       </label>
       <label>
-        翻譯 Prompt
+        翻译 Prompt
         <textarea id="systemInstruction" rows="8"></textarea>
       </label>
     </section>
 
-    <section>
-      <h2>效能（翻譯效率調校）</h2>
-      <p class="muted">調整每批翻譯的大小與並行數量，影響翻譯速度與品質的平衡</p>
+    <section hidden>
+      <h2>性能（翻译效率调校）</h2>
+      <p class="muted">调整每批翻译的大小与并行数量，影响翻译速度与质量的平衡</p>
       <label>
-        同時並發批次上限
+        同时并发批次上限
         <input type="number" id="maxConcurrentBatches" step="1" min="1" max="50">
-        <small class="muted">同時送出幾批翻譯請求。數字越大翻越快，但也越容易撞到配額上限，長文建議 5–10，短文可設 1（逐批翻譯）</small>
+        <small class="muted">同时送出几批翻译请求。数字越大翻得越快，但也越容易碰到配额上限，长文建议 5-10，短文可设 1（逐批翻译）</small>
       </label>
       <label>
-        每批段數上限
+        每批段数上限
         <input type="number" id="maxUnitsPerBatch" step="1" min="1" max="100">
-        <small class="muted">每一批最多包含幾段。這裡的「段」是指網頁上一個獨立的文字區塊（例如一個段落、一個標題、一個列表項目），由網頁結構自動偵測。數字越大每批翻越多，但太大容易導致翻譯對齊失準，預設 12</small>
+        <small class="muted">每一批最多包含几段。这里的“段”是指网页上一个独立的文字区块（例如一个段落、一个标题、一个列表项目），由网页结构自动检测。数字越大每批翻译越多，但太大容易导致翻译对齐失准，默认 12</small>
       </label>
       <label>
-        每批字元預算
+        每批字符预算
         <input type="number" id="maxCharsPerBatch" step="500" min="500" max="20000">
-        <small class="muted">每一批累積的原文字元數上限（與段數上限先到先封口）。數字越大每批能裝越多內容，但太大可能超出模型輸出長度限制，預設 3500</small>
+        <small class="muted">每一批累计的原文字符数上限（与段数上限先到先封口）。数字越大每批能装越多内容，但太大可能超出模型输出长度限制，默认 3500</small>
       </label>
       <label>
-        單頁翻譯段落上限
+        单页翻译段落上限
         <input type="number" id="maxTranslateUnits" step="100" min="0" max="10000">
-        <small class="muted">單次翻譯最多處理幾段。超大頁面（如維基百科長條目）超過此上限時，多餘段落會被略過。設為 0 表示不限制，預設 1000</small>
+        <small class="muted">单次翻译最多处理几段。超大页面（如维基百科长条目）超过此上限时，多余段落会被略过。设为 0 表示不限制，默认 1000</small>
       </label>
     </section>
 
     <div class="actions">
-      <button id="save-gemini" class="primary">儲存設定</button>
+      <button id="save-gemini" class="primary">保存设置</button>
       <span id="save-gemini-status"></span>
     </div>
 
     </div><!-- /tab-gemini -->
 
-    <!-- ═══ 術語表分頁（v1.0.29 新增） ═══ -->
-    <div id="tab-glossary" class="tab-panel">
+    <!-- ═══ 术语表分页（v1.0.29 新增） ═══ -->
+    <div id="tab-glossary" class="tab-panel" data-title="术语表">
 
-    <!-- 固定術語表 -->
+    <!-- 固定术语表 -->
     <section>
-      <h2>固定術語表</h2>
-      <p class="muted">手動指定「原文 → 譯文」對照。每次翻譯時會注入 Gemini 的 system prompt，強制模型遵守你指定的譯法。固定術語的優先級高於自動擷取的術語。</p>
+      <h2>固定术语表</h2>
+      <p class="muted">手动指定“原文 → 译文”对照。每次翻译时会注入模型的 system prompt，强制模型遵守你指定的译法。固定术语的优先级高于自动提取的术语。</p>
 
-      <h3 class="glossary-scope-title">全域（所有網站共用）</h3>
+      <h3 class="glossary-scope-title">全局（所有网站共用）</h3>
       <div class="glossary-table-wrapper">
         <table class="glossary-edit-table" id="fixed-global-table">
           <thead>
             <tr>
               <th>原文</th>
-              <th>譯文</th>
+              <th>译文</th>
               <th class="glossary-col-action"></th>
             </tr>
           </thead>
           <tbody id="fixed-global-tbody"></tbody>
         </table>
       </div>
-      <button id="fixed-global-add" class="secondary glossary-add-btn">＋ 新增一列</button>
+      <button id="fixed-global-add" class="secondary glossary-add-btn">＋ 新增一行</button>
 
-      <h3 class="glossary-scope-title" style="margin-top: 24px;">網域專用（覆蓋全域同名術語）</h3>
+      <h3 class="glossary-scope-title" style="margin-top: 24px;">域名专用（覆盖全局同名术语）</h3>
       <div class="glossary-domain-controls">
         <select id="fixed-domain-select">
-          <option value="">選擇網域…</option>
+          <option value="">选择域名…</option>
         </select>
-        <input type="text" id="fixed-domain-input" placeholder="或輸入新網域，例如 medium.com">
-        <button id="fixed-domain-add-btn" class="secondary">新增網域</button>
+        <input type="text" id="fixed-domain-input" placeholder="或输入新域名，例如 medium.com">
+        <button id="fixed-domain-add-btn" class="secondary">新增域名</button>
       </div>
       <div id="fixed-domain-panel" hidden>
         <div class="glossary-domain-header">
           <span id="fixed-domain-label" class="glossary-domain-name"></span>
-          <button id="fixed-domain-delete" class="secondary glossary-delete-domain-btn">刪除此網域</button>
+          <button id="fixed-domain-delete" class="secondary glossary-delete-domain-btn">删除此域名</button>
         </div>
         <div class="glossary-table-wrapper">
           <table class="glossary-edit-table" id="fixed-domain-table">
             <thead>
               <tr>
                 <th>原文</th>
-                <th>譯文</th>
+                <th>译文</th>
                 <th class="glossary-col-action"></th>
               </tr>
             </thead>
             <tbody id="fixed-domain-tbody"></tbody>
           </table>
         </div>
-        <button id="fixed-domain-add-row" class="secondary glossary-add-btn">＋ 新增一列</button>
+        <button id="fixed-domain-add-row" class="secondary glossary-add-btn">＋ 新增一行</button>
       </div>
     </section>
 
-    <!-- 術語表一致化（自動擷取，從 Gemini Tab 搬來） -->
-    <section>
-      <h2>自動術語擷取</h2>
-      <p class="muted">長文翻譯時，先呼叫 Gemini 擷取全文專有名詞建立對照表，確保分批翻譯的名詞譯名一致。短文（1 批以內）自動跳過。預設不開啟——開啟後術語翻譯會跳過 system prompt 的部分指示（例如「英文人名保留不翻」會失效）。詳細說明見 <a href="https://github.com/jimmysu0309/shinkansen#術語表一致化" target="_blank" rel="noopener">README</a></p>
+    <!-- 术语表一致化（自动提取，从 Gemini Tab 搬来） -->
+    <section class="form-grid three">
+      <h2>自动术语提取</h2>
+      <p class="muted">长文翻译时，先调用主引擎提取全文专有名词建立对照表，确保分批翻译的名词译名一致。短文（1 批以内）自动跳过。默认不开启——开启后术语翻译会跳过 system prompt 的部分指示（例如“英文人名保留不翻”会失效）。</p>
       <label class="switch">
         <input type="checkbox" id="glossaryEnabled">
-        <span>啟用自動術語擷取</span>
+        <span>启用自动术语提取</span>
       </label>
       <label>
-        術語表 Temperature
+        术语表 Temperature
         <input type="number" id="glossaryTemperature" step="0.1" min="0" max="2">
-        <small class="muted">控制術語擷取的穩定度，越低越穩定。預設 0.1，一般不需調整</small>
+        <small class="muted">控制术语提取的稳定度，越低越稳定。默认 0.1，一般不需调整</small>
       </label>
       <label>
-        逾時時間（毫秒）
+        超时时间（毫秒）
         <input type="number" id="glossaryTimeout" step="1000" min="3000" max="60000">
-        <small class="muted">長文等待術語表的最長時間。超過則放棄術語表直接翻譯，預設 60000（60 秒）</small>
+        <small class="muted">长文等待术语表的最长时间。超过则放弃术语表直接翻译，默认 60000（60 秒）</small>
       </label>
       <label>
-        術語擷取 Prompt
+        术语提取 Prompt
         <textarea id="glossaryPrompt" rows="10"></textarea>
-        <small class="muted">控制 Gemini 擷取哪些類型的專有名詞。進階使用者可自行調整</small>
+        <small class="muted">控制模型提取哪些类型的专有名词。高级用户可自行调整</small>
       </label>
     </section>
 
     <div class="actions">
-      <button id="save-glossary" class="primary">儲存設定</button>
+      <button id="save-glossary" class="primary">保存设置</button>
       <span id="save-glossary-status"></span>
     </div>
 
     </div><!-- /tab-glossary -->
 
-    <!-- ═══ 用量紀錄分頁 ═══ -->
-    <div id="tab-usage" class="tab-panel">
+    <!-- ═══ 用量记录分页 ═══ -->
+    <div id="tab-usage" class="tab-panel" data-title="用量记录">
 
-      <p class="muted">以下為 Shinkansen 根據模型計價設定估算的用量，僅供參考。實際帳單金額請至 <a href="https://aistudio.google.com/spend" target="_blank" rel="noopener">Gemini API Spend</a> 查詢</p>
+      <p class="muted">以下为 LHFY 根据模型计价设置估算的用量，仅供参考。实际账单金额请至对应模型平台查询。</p>
 
-      <!-- 日期範圍與粒度選擇 -->
+      <!-- 日期范围与粒度选择 -->
       <div class="usage-controls">
         <label class="usage-date-label">
-          從
+          从
           <input type="datetime-local" id="usage-from">
         </label>
         <label class="usage-date-label">
@@ -440,13 +603,13 @@
         </label>
         <div class="usage-granularity">
           <button class="gran-btn active" data-gran="day">日</button>
-          <button class="gran-btn" data-gran="week">週</button>
+          <button class="gran-btn" data-gran="week">周</button>
           <button class="gran-btn" data-gran="month">月</button>
         </div>
       </div>
-      <!-- v1.2.60: 搜尋框（比對標題 / 網址 / 網域）；v1.3.2: 加入模型篩選 -->
+      <!-- v1.2.60: 搜索框（比对标题 / 网址 / 域名）；v1.3.2: 加入模型筛选 -->
       <div class="usage-search-row">
-        <input type="text" id="usage-search" placeholder="搜尋標題、網址或網域…" autocomplete="off">
+        <input type="text" id="usage-search" placeholder="搜索标题、网址或域名…" autocomplete="off">
         <select id="usage-model-filter">
           <option value="">全部模型</option>
         </select>
@@ -455,16 +618,16 @@
       <!-- 彙總卡片 -->
       <div class="usage-summary">
         <div class="summary-card">
-          <div class="summary-value" id="usage-total-cost">$0.00</div>
-          <div class="summary-label">累計費用（USD）</div>
+          <div class="summary-value" id="usage-total-cost">¥0</div>
+          <div class="summary-label">累计费用</div>
         </div>
         <div class="summary-card">
           <div class="summary-value" id="usage-total-tokens">0</div>
-          <div class="summary-label">計費 Tokens</div>
+          <div class="summary-label">计费 Tokens</div>
         </div>
         <div class="summary-card">
           <div class="summary-value" id="usage-total-count">0</div>
-          <div class="summary-label">翻譯次數</div>
+          <div class="summary-label">翻译次数</div>
         </div>
         <div class="summary-card">
           <div class="summary-value" id="usage-top-model">—</div>
@@ -472,85 +635,85 @@
         </div>
       </div>
 
-      <!-- 折線圖 -->
+      <!-- 折线图 -->
       <div class="chart-container">
         <canvas id="usage-chart"></canvas>
       </div>
 
-      <!-- 紀錄表格 -->
+      <!-- 记录表格 -->
       <div class="usage-table-wrapper">
         <table class="usage-table" id="usage-table">
           <thead>
             <tr>
-              <th>時間</th>
-              <th>網站</th>
+              <th>时间</th>
+              <th>网站</th>
               <th>模型</th>
               <th class="num">Tokens</th>
-              <th class="num">費用</th>
+              <th class="num">费用</th>
             </tr>
           </thead>
           <tbody id="usage-tbody"></tbody>
         </table>
-        <p class="muted" id="usage-empty" hidden>此期間沒有翻譯紀錄</p>
+        <p class="muted" id="usage-empty" hidden>此期间没有翻译记录</p>
       </div>
 
-      <!-- 操作按鈕 -->
+      <!-- 操作按钮 -->
       <div class="btn-row" style="margin-top: 16px;">
-        <button id="usage-export-csv" class="secondary">匯出 CSV</button>
-        <button id="usage-clear" class="secondary" style="color: #ff3b30; border-color: #ff3b30;">清除紀錄</button>
+        <button id="usage-export-csv" class="secondary">导出 CSV</button>
+        <button id="usage-clear" class="secondary" style="color: #ff3b30; border-color: #ff3b30;">清除记录</button>
       </div>
 
     </div><!-- /tab-usage -->
 
     <!-- ═══ Debug 分頁 ═══ -->
-    <div id="tab-log" class="tab-panel">
+    <div id="tab-log" class="tab-panel" data-title="Debug">
 
-      <!-- YouTube 字幕 Debug 設定（v1.2.49 從 YouTube 字幕分頁移入） -->
-      <section>
+      <!-- YouTube 字幕 Debug 设置（v1.2.49 从 YouTube 字幕分页移入） -->
+      <section class="form-grid two">
         <h2>YouTube 字幕</h2>
         <label class="checkbox-label">
           <input type="checkbox" id="ytDebugToast">
           <div class="checkbox-body">
-            顯示字幕翻譯即時狀態面板
-            <small class="muted">開啟後，字幕翻譯啟動時頁面左上角會出現一個即時狀態面板，顯示 buffer、batch API 耗時、captionMap 大小等診斷資訊。各欄位含意詳見 <a href="https://github.com/jimmysu0309/shinkansen/blob/main/DEBUG-BOARD.md" target="_blank" rel="noopener">DEBUG-BOARD.md</a>。</small>
+            显示字幕翻译实时状态面板
+            <small class="muted">开启后，字幕翻译启动时页面左上角会出现一个实时状态面板，显示 buffer、batch API 耗时、captionMap 大小等诊断信息。</small>
           </div>
         </label>
         <label class="checkbox-label">
           <input type="checkbox" id="ytOnTheFly">
           <div class="checkbox-body">
-            啟用 On-the-fly 備援翻譯
-            <small class="muted">開啟後，當字幕出現時若尚未預翻（captionMap 未命中），會即時送 API 翻譯。使用較慢的模型（如 Flash Lite）時建議關閉，避免即時翻譯請求阻塞預翻進度。預設關閉。</small>
+            启用 On-the-fly 备用翻译
+            <small class="muted">开启后，当字幕出现时若尚未预翻（captionMap 未命中），会实时送 API 翻译。使用较慢的模型时建议关闭，避免实时翻译请求阻塞预翻进度。默认关闭。</small>
           </div>
         </label>
       </section>
 
-      <!-- Log 記錄 -->
+      <!-- Log 记录 -->
       <section>
-        <h2>Log 記錄</h2>
+        <h2>Log 记录</h2>
       </section>
-      <div class="log-toolbar">
+      <div class="log-toolbar compact-toolbar">
         <select id="log-category-filter">
-          <option value="">全部分類</option>
-          <option value="translate">翻譯流程</option>
-          <option value="api">Gemini API</option>
-          <option value="cache">快取</option>
+          <option value="">全部分类</option>
+          <option value="translate">翻译流程</option>
+          <option value="api">模型 API</option>
+          <option value="cache">缓存</option>
           <option value="rate-limit">Rate Limiter</option>
-          <option value="glossary">術語表</option>
+          <option value="glossary">术语表</option>
           <option value="spa">SPA</option>
-          <option value="system">系統</option>
+          <option value="system">系统</option>
         </select>
         <select id="log-level-filter">
-          <option value="">全部等級</option>
+          <option value="">全部等级</option>
           <option value="info">info</option>
           <option value="warn">warn</option>
           <option value="error">error</option>
         </select>
-        <input type="text" id="log-search" placeholder="搜尋 Log⋯" autocomplete="off">
+        <input type="text" id="log-search" placeholder="搜索 Log⋯" autocomplete="off">
         <button id="log-clear" class="secondary">清除</button>
-        <button id="log-export" class="secondary">匯出 JSON</button>
+        <button id="log-export" class="secondary">导出 JSON</button>
         <label class="log-autoscroll-label">
           <input type="checkbox" id="log-autoscroll" checked>
-          自動捲動
+          自动滚动
         </label>
       </div>
 
@@ -559,103 +722,106 @@
         <table class="log-table" id="log-table">
           <thead>
             <tr>
-              <th class="log-col-time">時間</th>
-              <th class="log-col-cat">分類</th>
-              <th class="log-col-lvl">等級</th>
-              <th class="log-col-msg">訊息</th>
+              <th class="log-col-time">时间</th>
+              <th class="log-col-cat">分类</th>
+              <th class="log-col-lvl">等级</th>
+              <th class="log-col-msg">消息</th>
             </tr>
           </thead>
           <tbody id="log-tbody"></tbody>
         </table>
-        <p class="muted" id="log-empty">尚無 Log。翻譯一個頁面後，Log 會自動出現在這裡</p>
+        <p class="muted" id="log-empty">暂无 Log。翻译一个页面后，Log 会自动出现在这里</p>
       </div>
 
-      <!-- Log 計數 -->
+      <!-- Log 计数 -->
       <div class="log-status">
-        <span id="log-count">0 筆</span>
-        <span id="log-filtered-count" hidden>（篩選後 0 筆）</span>
+        <span id="log-count">0 条</span>
+        <span id="log-filtered-count" hidden>（筛选后 0 条）</span>
       </div>
 
-      <!-- 除錯選項（從設定分頁搬過來） -->
+      <!-- 调试选项（从设置分页搬过来） -->
       <div class="log-devtools-option">
         <label class="switch">
           <input type="checkbox" id="debugLog">
-          <span>同時將 Log 輸出到 DevTools Console（進階開發者用）</span>
+          <span>同时将 Log 输出到 DevTools Console（高级开发者用）</span>
         </label>
       </div>
 
-      <button id="save-debug" class="primary">儲存設定</button>
+      <button id="save-debug" class="primary">保存设置</button>
       <span id="save-debug-status"></span>
 
     </div><!-- /tab-log -->
 
-    <!-- ═══ YouTube 字幕分頁（v1.2.11 新增） ═══ -->
-    <div id="tab-youtube" class="tab-panel">
+    <!-- ═══ YouTube 字幕分页（v1.2.11 新增） ═══ -->
+    <div id="tab-youtube" class="tab-panel" data-title="YouTube 字幕">
 
-    <!-- v1.4.0: 字幕翻譯引擎選擇 -->
+    <!-- v1.4.0: 字幕翻译引擎选择 -->
     <section>
-      <h2>翻譯引擎</h2>
+      <h2>翻译引擎</h2>
       <label>
         引擎
         <select id="ytEngine">
-          <option value="gemini">Gemini（預設，品質較高，需要 API Key）</option>
-          <option value="google">Google Translate（免費，速度較快，不需 API Key）</option>
+          <option value="deepseek">DeepSeek（默认，需要 API Key）</option>
+          <option value="gemini">Gemini（备用，需要 API Key）</option>
+          <option value="google">Google Translate（免费，速度较快，不需 API Key）</option>
         </select>
-        <small class="muted">選擇 Google Translate 時，下方模型、計價、Prompt 設定均不作用（Google MT 不支援自訂 Prompt）。</small>
+        <small class="muted">选择 Google Translate 时，下方模型、计价、Prompt 设置均不生效（Google MT 不支持自定义 Prompt）。</small>
       </label>
     </section>
 
     <section>
-      <h2>自動翻譯</h2>
+      <h2>自动翻译</h2>
       <label class="checkbox-label">
         <input type="checkbox" id="ytAutoTranslate">
-        偵測到 YouTube 影片時自動翻譯字幕
-        <small class="muted">開啟後進入 YouTube 影片頁面時，會自動開始翻譯字幕，不需手動在 Popup 開啟開關。</small>
+        检测到 YouTube 视频时自动翻译字幕
+        <small class="muted">开启后进入 YouTube 视频页面时，会自动开始翻译字幕，不需手动在 Popup 开启开关。</small>
       </label>
     </section>
 
-    <section>
-      <h2>翻譯視窗設定</h2>
-      <p class="muted">字幕依時間分批翻譯。每批翻譯涵蓋一段時間內的字幕，在快用完前提前翻好下一批。</p>
+    <section class="form-grid two">
+      <h2>翻译窗口设置</h2>
+      <p class="muted">字幕按时间分批翻译。每批翻译覆盖一段时间内的字幕，在快用完前提前翻好下一批。</p>
       <label>
-        每批涵蓋秒數
+        每批覆盖秒数
         <input type="number" id="ytWindowSizeS" step="5" min="10" max="120">
-        <small class="muted">每次送去翻譯的字幕涵蓋幾秒（預設 30 秒）。數字越大每次翻越多，但第一次等待時間也越長。</small>
+        <small class="muted">每次送去翻译的字幕覆盖几秒（默认 30 秒）。数字越大每次翻译越多，但第一次等待时间也越长。</small>
       </label>
       <label>
-        提前觸發秒數
+        提前触发秒数
         <input type="number" id="ytLookaheadS" step="1" min="3" max="30">
-        <small class="muted">在目前批次快用完前幾秒，提前翻好下一批（預設 10 秒）。建議不低於 5 秒。</small>
+        <small class="muted">在当前批次快用完前几秒，提前翻好下一批（默认 10 秒）。建议不低于 5 秒。</small>
       </label>
     </section>
 
-    <!-- v1.2.39: 字幕獨立模型設定 -->
-    <section>
-      <h2>翻譯模型</h2>
-      <p class="muted">括號為 Standard tier 參考價（input / output，每 1M tokens USD）。</p>
+    <!-- v1.2.39: 字幕独立模型设置 -->
+    <section class="form-grid three">
+      <h2>翻译模型</h2>
+      <p class="muted" id="yt-price-hint">括号为参考价（input / output，当前按人民币显示，每 1M tokens）。</p>
       <label>
         模型
         <select id="ytModel">
-          <option value="">（與文章翻譯相同）</option>
-          <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview（$0.10 / $0.30）— 便宜，字幕品質足夠</option>
-          <option value="gemini-3-flash-preview">gemini-3-flash-preview（$0.50 / $3.00）— 推薦</option>
-          <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview（$2.00 / $12.00）— 大炮打小鳥，不推薦</option>
+          <option value="">（与文章翻译相同）</option>
+          <option value="deepseek-v4-flash">deepseek-v4-flash（¥1.00 / ¥0.200 cache / ¥2.00）— 推荐</option>
+          <option value="deepseek-v4-pro">deepseek-v4-pro（¥12.00 / ¥1.00 cache / ¥24.00）— 更强</option>
+          <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview（¥0.683 / ¥2.05）— 便宜，字幕质量足够</option>
+          <option value="gemini-3-flash-preview">gemini-3-flash-preview（¥3.42 / ¥20.49）— 推荐</option>
+          <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview（¥13.66 / ¥81.96）— 不推荐用于普通字幕</option>
         </select>
-        <small class="muted">選擇模型後，下方計價會自動帶入參考價；你也可以手動修改。</small>
+        <small class="muted">选择模型后，下方计价会自动带入参考价；你也可以手动修改。</small>
       </label>
       <label>
-        字幕 Input 單價（USD / 1M tokens）
-        <input type="number" id="ytInputPerMTok" step="0.01" min="0" placeholder="（與文章翻譯相同）">
-        <small class="muted">空白表示使用與文章翻譯相同的計價，不需重複設定。</small>
+        <span id="ytInputPerMTokLabel">字幕 Input 单价（CNY / 1M tokens）</span>
+        <input type="number" id="ytInputPerMTok" step="0.01" min="0" placeholder="（与文章翻译相同）">
+        <small class="muted">空白表示使用与文章翻译相同的计价，不需重复设置。</small>
       </label>
       <label>
-        字幕 Output 單價（USD / 1M tokens）
-        <input type="number" id="ytOutputPerMTok" step="0.01" min="0" placeholder="（與文章翻譯相同）">
+        <span id="ytOutputPerMTokLabel">字幕 Output 单价（CNY / 1M tokens）</span>
+        <input type="number" id="ytOutputPerMTok" step="0.01" min="0" placeholder="（与文章翻译相同）">
       </label>
     </section>
 
     <section>
-      <h2>翻譯參數</h2>
+      <h2>翻译参数</h2>
       <label>
         Temperature
         <input type="number" id="ytTemperature" step="0.05" min="0" max="2">
@@ -663,16 +829,16 @@
     </section>
 
     <section>
-      <h2>字幕翻譯 System Prompt</h2>
-      <p class="muted">字幕翻譯使用獨立的 system prompt，與文章翻譯分開。字幕著重口語化、逐段保持、不合併。</p>
+      <h2>字幕翻译 System Prompt</h2>
+      <p class="muted">字幕翻译使用独立的 system prompt，与文章翻译分开。字幕着重口语化、逐段保持、不合并。</p>
       <label>
         <textarea id="ytSystemPrompt" rows="14" style="font-family: monospace; font-size: 12px;"></textarea>
       </label>
-      <button type="button" id="yt-reset-prompt" class="secondary">重置為預設 Prompt</button>
+      <button type="button" id="yt-reset-prompt" class="secondary">重置为默认 Prompt</button>
     </section>
 
     <div class="actions">
-      <button id="save-youtube" class="primary">儲存設定</button>
+      <button id="save-youtube" class="primary">保存设置</button>
       <span id="save-youtube-status"></span>
     </div>
 

@@ -1,8 +1,12 @@
-// content-spa.js — Shinkansen SPA 導航支援 + Content Guard
+// content-spa.js — LHFY SPA 導航支援 + Content Guard
 // 負責：SPA 導航偵測（History API 攔截 + URL 輪詢 + hashchange）、
 // MutationObserver 動態段落偵測、Content Guard 週期性修復。
 
 (function(SK) {
+  if (!SK || !SK.STATE) {
+    console.warn('[LHFY] content-spa skipped: namespace not initialized');
+    return;
+  }
 
   const STATE = SK.STATE;
 
@@ -11,7 +15,43 @@
   let spaObserverDebounceTimer = null;
   let spaObserverRescanCount = 0;
   let contentGuardInterval = null;
+  let spaUrlPollTimer = null;
+  let spaDisabled = false;
   const GUARD_SWEEP_INTERVAL_MS = 1000;
+
+  function isExtensionContextInvalidatedError(err) {
+    return /Extension context invalidated|Extension context was invalidated/i.test(err?.message || String(err));
+  }
+
+  function cleanupBestEffort(fn) {
+    try { fn(); } catch { /* extension context may already be invalidated */ }
+  }
+
+  function sendSpaLog(level, category, message, data) {
+    cleanupBestEffort(() => SK.sendLog?.(level, category, message, data));
+  }
+
+  function disableSpaHooks() {
+    spaDisabled = true;
+    cleanupBestEffort(stopSpaObserver);
+    cleanupBestEffort(() => {
+      if (spaUrlPollTimer) clearInterval(spaUrlPollTimer);
+    });
+    spaUrlPollTimer = null;
+    cleanupBestEffort(() => window.removeEventListener('popstate', onPopState));
+    cleanupBestEffort(() => window.removeEventListener('hashchange', onHashChange));
+  }
+
+  function runSpaNavigation() {
+    if (spaDisabled) return;
+    handleSpaNavigation().catch((err) => {
+      if (isExtensionContextInvalidatedError(err)) {
+        try { disableSpaHooks(); } catch { /* noop */ }
+        return;
+      }
+      sendSpaLog('warn', 'spa', 'SPA navigation handler failed', { error: err?.message || String(err) });
+    });
+  }
 
   // ─── 重置翻譯狀態 ────────────────────────────────────
 
@@ -21,16 +61,16 @@
       STATE.translating = false;
       STATE.abortController = null;
     }
-    SK.cancelRescan();
+    SK.cancelRescan?.();
     stopSpaObserver();
     STATE.originalHTML.clear();
     STATE.translatedHTML.clear();
     STATE.cache.clear();
     STATE.translated = false;
     STATE._glossaryPromise = null;
-    browser.runtime.sendMessage({ type: 'CLEAR_BADGE' }).catch(() => {});
-    SK.hideToast();
-    SK.sendLog('info', 'spa', 'SPA navigation detected, state reset', { url: location.href, stickyTranslate: STATE.stickyTranslate });
+    SK.safeRuntimeSendMessage?.({ type: 'CLEAR_BADGE' });
+    SK.hideToast?.();
+    sendSpaLog('info', 'spa', 'SPA navigation detected, state reset', { url: location.href, stickyTranslate: STATE.stickyTranslate });
   }
 
   // ─── 自動翻譯網站名單比對 ────────────────────────────
@@ -48,7 +88,7 @@
         return hostname === pattern;
       });
     } catch (err) {
-      SK.sendLog('warn', 'system', 'isDomainWhitelisted: failed to read storage', { error: err.message });
+      sendSpaLog('warn', 'system', 'isDomainWhitelisted: failed to read storage', { error: err.message });
       return false;
     }
   };
@@ -56,6 +96,7 @@
   // ─── SPA 導航處理 ────────────────────────────────────
 
   async function handleSpaNavigation() {
+    if (spaDisabled) return;
     const newUrl = location.href;
     if (newUrl === spaLastUrl) return;
     spaLastUrl = newUrl;
@@ -69,11 +110,13 @@
       // v1.4.12: 上次若由 preset 快速鍵觸發就按同 slot 續翻，保留 engine+model；
       // 舊路徑（例如 autoTranslate 白名單）stickySlot 為 null，fallback 舊行為
       if (prevSlot != null && typeof SK.handleTranslatePreset === 'function') {
-        SK.sendLog('info', 'spa', 'SPA nav: sticky translate active, re-triggering preset', { url: location.href, slot: prevSlot });
+        sendSpaLog('info', 'spa', 'SPA nav: sticky translate active, re-triggering preset', { url: location.href, slot: prevSlot });
         SK.handleTranslatePreset(prevSlot);
-      } else {
-        SK.sendLog('info', 'spa', 'SPA nav: sticky translate active, auto-translating (no preset slot)', { url: location.href });
+      } else if (typeof SK.translatePage === 'function') {
+        sendSpaLog('info', 'spa', 'SPA nav: sticky translate active, auto-translating (no preset slot)', { url: location.href });
         SK.translatePage();
+      } else {
+        sendSpaLog('warn', 'spa', 'SPA nav: translatePage not ready, skipping sticky re-translate', { url: location.href });
       }
       return;
     }
@@ -81,12 +124,16 @@
     try {
       const { autoTranslate = false } = await browser.storage.sync.get('autoTranslate');
       if (autoTranslate && await SK.isDomainWhitelisted()) {
-        SK.sendLog('info', 'spa', 'SPA nav: domain in auto-translate list, translating', { url: location.href });
+        if (typeof SK.translatePage !== 'function') {
+          sendSpaLog('warn', 'spa', 'SPA nav: translatePage not ready, skipping auto-translate', { url: location.href });
+          return;
+        }
+        sendSpaLog('info', 'spa', 'SPA nav: domain in auto-translate list, translating', { url: location.href });
         SK.translatePage();
         return;
       }
     } catch (err) {
-      SK.sendLog('warn', 'spa', 'SPA nav: auto-translate list check failed', { error: err.message });
+      sendSpaLog('warn', 'spa', 'SPA nav: auto-translate list check failed', { error: err.message });
     }
   }
 
@@ -94,34 +141,40 @@
   // 防止 content script 重複執行時（例如 extension reload）產生雙層 patch，
   // 導致 _origPushState 指向已被 patch 的版本，形成循環呼叫。
 
-  if (!history.pushState.__sk_patched) {
-    const _origPushState = history.pushState.bind(history);
-    const _origReplaceState = history.replaceState.bind(history);
+  const nativePushState = History.prototype.pushState;
+  const nativeReplaceState = History.prototype.replaceState;
 
+  if (typeof nativePushState === 'function' && typeof nativeReplaceState === 'function') {
     history.pushState = function (...args) {
-      _origPushState(...args);
-      handleSpaNavigation();
+      const result = nativePushState.apply(history, args);
+      runSpaNavigation();
+      return result;
     };
     history.replaceState = function (...args) {
-      _origReplaceState(...args);
+      const result = nativeReplaceState.apply(history, args);
       spaLastUrl = location.href;
+      return result;
     };
     history.pushState.__sk_patched = true;
   }
-  window.addEventListener('popstate', () => handleSpaNavigation());
-  window.addEventListener('hashchange', () => handleSpaNavigation());
+
+  function onPopState() { runSpaNavigation(); }
+  function onHashChange() { runSpaNavigation(); }
+  window.addEventListener('popstate', onPopState);
+  window.addEventListener('hashchange', onHashChange);
 
   // ─── URL 輪詢（SPA 導航 safety net） ─────────────────
 
   const SPA_URL_POLL_MS = 500;
-  setInterval(() => {
+  spaUrlPollTimer = setInterval(() => {
+    if (spaDisabled) return;
     if (location.href !== spaLastUrl) {
       if (STATE.translated && !STATE.stickyTranslate && document.querySelector('[data-shinkansen-translated]')) {
-        SK.sendLog('info', 'spa', 'URL changed while translated content present — scroll-based update, skipping reset', { newUrl: location.href, oldUrl: spaLastUrl });
+        sendSpaLog('info', 'spa', 'URL changed while translated content present — scroll-based update, skipping reset', { newUrl: location.href, oldUrl: spaLastUrl });
         spaLastUrl = location.href;
         return;
       }
-      handleSpaNavigation();
+      runSpaNavigation();
     }
   }, SPA_URL_POLL_MS);
 
@@ -142,7 +195,7 @@
     if (!contentGuardInterval) {
       contentGuardInterval = setInterval(runContentGuard, GUARD_SWEEP_INTERVAL_MS);
     }
-    SK.sendLog('info', 'spa', 'SPA observer started');
+    sendSpaLog('info', 'spa', 'SPA observer started');
   };
 
   function stopSpaObserver() {
@@ -177,7 +230,7 @@
       restored++;
     }
     if (restored > 0) {
-      SK.sendLog('info', 'guard', `Content guard restored ${restored} overwritten nodes`);
+      sendSpaLog('info', 'guard', `Content guard restored ${restored} overwritten nodes`);
     }
   }
 
@@ -235,49 +288,50 @@
     spaObserverDebounceTimer = null;
     if (!STATE.translated) return;
     if (spaObserverRescanCount >= SK.SPA_OBSERVER_MAX_RESCANS) {
-      SK.sendLog('info', 'spa', 'SPA observer: reached max rescans, stopping NEW translations only', { maxRescans: SK.SPA_OBSERVER_MAX_RESCANS });
+      sendSpaLog('info', 'spa', 'SPA observer: reached max rescans, stopping NEW translations only', { maxRescans: SK.SPA_OBSERVER_MAX_RESCANS });
       return;
     }
     spaObserverRescanCount++;
 
+    if (typeof SK.collectParagraphs !== 'function' || typeof SK.translateUnits !== 'function') return;
     let newUnits = SK.collectParagraphs();
     if (newUnits.length === 0) return;
 
     // v1.2.1: 過濾掉此 SPA session 內已翻譯過的文字，防止頁面 widget 週期性重設 DOM 造成無限迴圈
     newUnits = newUnits.filter(unit => !spaObserverSeenTexts.has(unitText(unit)));
     if (newUnits.length === 0) {
-      SK.sendLog('info', 'spa', 'SPA observer rescan: all units already seen in this session, skipping');
+      sendSpaLog('info', 'spa', 'SPA observer rescan: all units already seen in this session, skipping');
       return;
     }
     // 在翻譯前先記錄，防止注入自身觸發的 mutation 再次進入迴圈
     newUnits.forEach(unit => spaObserverSeenTexts.add(unitText(unit)));
 
     if (newUnits.length > SK.SPA_OBSERVER_MAX_UNITS) {
-      SK.sendLog('warn', 'spa', 'SPA observer rescan capped', { found: newUnits.length, cap: SK.SPA_OBSERVER_MAX_UNITS });
+      sendSpaLog('warn', 'spa', 'SPA observer rescan capped', { found: newUnits.length, cap: SK.SPA_OBSERVER_MAX_UNITS });
       newUnits = newUnits.slice(0, SK.SPA_OBSERVER_MAX_UNITS);
     }
 
-    SK.sendLog('info', 'spa', `SPA observer rescan #${spaObserverRescanCount}`, { newUnits: newUnits.length });
-    SK.showToast('loading', `翻譯新內容… 0 / ${newUnits.length}`, { progress: 0, startTimer: true });
+    sendSpaLog('info', 'spa', `SPA observer rescan #${spaObserverRescanCount}`, { newUnits: newUnits.length });
+    SK.showToast('loading', `翻译新内容… 0 / ${newUnits.length}`, { progress: 0, startTimer: true });
     try {
       const { done, failures } = await SK.translateUnits(newUnits, {
-        onProgress: (d, t) => SK.showToast('loading', `翻譯新內容… ${d} / ${t}`, {
+        onProgress: (d, t) => SK.showToast('loading', `翻译新内容… ${d} / ${t}`, {
           progress: d / t,
         }),
       });
       if (!STATE.translated) return;
       if (done > 0) {
-        SK.sendLog('info', 'spa', `SPA observer rescan #${spaObserverRescanCount} done`, { done, failures: failures.length });
+        sendSpaLog('info', 'spa', `SPA observer rescan #${spaObserverRescanCount} done`, { done, failures: failures.length });
         const failedCount = failures.length;
         if (failedCount > 0) {
-          SK.showToast('error', `新內容翻譯部分失敗:${failedCount} / ${newUnits.length} 段`, { stopTimer: true });
+          SK.showToast('error', `新内容翻译部分失败:${failedCount} / ${newUnits.length} 段`, { stopTimer: true });
         } else {
-          SK.showToast('success', `已翻譯 ${done} 段新內容`, { progress: 1, stopTimer: true, autoHideMs: 2000 });
+          SK.showToast('success', `已翻译 ${done} 段新内容`, { progress: 1, stopTimer: true, autoHideMs: 2000 });
         }
       }
     } catch (err) {
-      SK.sendLog('warn', 'spa', 'SPA observer rescan failed', { error: err.message });
-      SK.showToast('error', `新內容翻譯失敗:${err.message}`, { stopTimer: true });
+      sendSpaLog('warn', 'spa', 'SPA observer rescan failed', { error: err.message });
+      SK.showToast('error', `新内容翻译失败:${err.message}`, { stopTimer: true });
     }
   }
 

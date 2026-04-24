@@ -1,13 +1,13 @@
-# Shinkansen — 規格文件（SPEC）
+# LHFY — 规格文件（SPEC）
 
 > 一款專注於網頁翻譯的 Chrome Extension，作為 Immersive Translation 的輕量相容品。
 
 - 文件版本：v1.0
 - 建立日期：2026-04-08
-- 最後更新：2026-04-19（v1.4.22）
+- 最后更新：2026-04-24（v1.0.0）
 - 目標平台：Chrome（Manifest V3）
 - 作業系統：macOS 26
-- 目前 Extension 版本：1.4.22
+- 目前 Extension 版本：1.0.0
 
 ---
 
@@ -23,7 +23,7 @@
 
 ## 1. 專案目標
 
-Shinkansen 是一款 Chrome 擴充功能，將英文（或其他外語）網頁翻譯成台灣繁體中文，協助使用者流暢閱讀外語內容。名稱「新幹線」象徵快速、平穩、流暢的閱讀體驗。
+LHFY 是一款 Chrome 扩展，将英文（或其他外语）网页翻译成简体中文，帮助用户流畅阅读外语内容。
 
 授權：Elastic License 2.0 (ELv2)。允許查看、學習、修改與個人使用；禁止將本軟體（含改寫版本）作為託管或受管理的服務提供給第三方。完整條款見專案根目錄 `LICENSE`。
 
@@ -31,9 +31,9 @@ Shinkansen 是一款 Chrome 擴充功能，將英文（或其他外語）網頁�
 
 ## 2. 功能範圍
 
-### 2.1 已實作（v1.4.22 為止）
+### 2.1 已实现（v1.0.0 为止）
 
-詳細版本歷史見 [`CHANGELOG.md`](CHANGELOG.md)。
+此个人自用版不再维护原项目的发布历史与更新记录。
 
 | 功能區塊 | 狀態 | 簡述 |
 |---------|------|------|
@@ -52,7 +52,7 @@ Shinkansen 是一款 Chrome 擴充功能，將英文（或其他外語）網頁�
 | 用量紀錄 | ✅ | IndexedDB + 折線圖 + CSV 匯出；日期/模型/網域/文字搜尋篩選 |
 | Debug 工具 | ✅ | Debug Bridge（CustomEvent）；Log buffer 1000 筆；YouTube `GET_YT_DEBUG` action |
 | Google Docs 支援 | ✅ | 偵測編輯頁自動導向 `/mobilebasic` 閱讀版再翻譯 |
-| 自動語言偵測 | ✅ | 跳過繁中頁面（可設定關閉）；比例制偵測；日韓文排除 |
+| 自動語言偵測 | ✅ | 跳過简中页面（可設定關閉）；比例制偵測；日韓文排除 |
 | 自動翻譯網站 | ✅ | 網域白名單（支援萬用字元）；`autoTranslate` 總開關 |
 
 ### 2.2 規劃中（尚未實作）
@@ -94,9 +94,9 @@ POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateCon
 
 完整預設 prompt 定義在 `lib/storage.js` 的 `DEFAULT_SYSTEM_PROMPT`（v0.83 升級）。採 XML tag 結構，分四大區塊：
 
-- **`<role_definition>`**：定位為「精通英美流行文化與台灣在地文學的首席翻譯專家」，追求出版級台灣當代語感
-- **`<critical_rules>`**：禁止輸出思考過程、忠實保留不雅詞彙（不做道德審查）、專有名詞保留英文原文（地理位置例外，須翻為台灣標準譯名）
-- **`<linguistic_guidelines>`**：台灣道地語感（拒絕翻譯腔）、禁用中國大陸用語（附具體對照表）、台灣通行譯名、特殊詞彙首次出現加註原文
+- **`<role_definition>`**：定位为“精通英美流行文化与现代简体中文表达的首席翻译专家”，追求出版级简体中文表达
+- **`<critical_rules>`**：禁止输出思考过程、忠实保留不雅词汇（不做道德审查）、专有名词保留英文原文（地理位置例外，须翻为通行简体中文译名）
+- **`<linguistic_guidelines>`**：自然简体中文语感（拒绝翻译腔）、避免繁体中文地区用语、使用简体中文通行译名、特殊词汇首次出现加注原文
 - **`<formatting_and_typography>`**：全形標點、破折號改寫、中英夾雜半形空格、數字格式（1–99 中文數字、100 以上阿拉伯數字）、年份格式
 
 `lib/gemini.js` 的 `buildEffectiveSystemInstruction()` 會依批次內容動態追加規則。追加順序為：基礎指令 → 多段分隔符（含 `«N»` 序號標記規則） → 段內換行 → 佔位符 → 術語對照表。
@@ -268,8 +268,8 @@ shinkansen/
 │   ├── options.js        # ES module
 │   └── options.css
 ├── _locales/
-│   └── zh_TW/
-│       └── messages.json # Chrome i18n 繁體中文語系檔
+│   └── zh_CN/
+│       └── messages.json # Chrome i18n 简体中文语系档
 └── icons/
 ```
 
@@ -330,7 +330,7 @@ shinkansen/
   "maxTranslateUnits": 1000,
   "toastOpacity": 0.7,
   "toastAutoHide": true,
-  "skipTraditionalChinesePage": true,
+  "skipSimplifiedChinesePage": true,
   "ytSubtitle": {
     "autoTranslate": true,
     "temperature": 0.1,
@@ -447,7 +447,7 @@ shinkansen/
 
 ### 13.1 版面
 
-- Header：emoji 🚄 + 名稱「Shinkansen」+ 版本號（動態讀取）
+- Header：自定义图标 + 名称「LHFY」+ 版本号（动态读取）
 - 主按鈕：「翻譯本頁」/「顯示原文」（依 `GET_STATE` 切換）
 - 編輯譯文按鈕（預設 `hidden`，翻譯完成後才顯示；切換 `TOGGLE_EDIT_MODE`）
 - 白名單自動翻譯 toggle

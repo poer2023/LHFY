@@ -1,21 +1,21 @@
 'use strict';
 
 /**
- * v1.1.6 regression: 頁面層級繁中偵測被 sidebar 簡體字污染
+ * v1.5.0 regression: 页面层级简中检测被 sidebar 繁体字污染
  *
- * Bug：Medium 繁中文章（<article> 內容全是繁體中文），但 sidebar/nav 含有
- *   簡體中文使用者名稱（例如「写点儿长短文」），導致 document.body.innerText
- *   取樣時 isTraditionalChinese() 判定失敗，繁中頁面被送去翻譯。
+ * Bug：Medium 简中文章（<article> 内容全是简体中文），但 sidebar/nav 含有
+ *   繁体中文内容，导致 document.body.innerText
+ *   取样时 isSimplifiedChinese() 判定失败，简中页面被送去翻译。
  *
- * 修法（v1.1.6）：頁面層級取樣改為優先從 <article> → <main> → [role="main"]
+ * 修法（v1.1.6）：页面层级取样改为优先从 <article> → <main> → [role="main"]
  *   取文字，避免 sidebar / nav 的噪音。
  *
- * 測試策略：
- *   建立含 sidebar（簡體字）+ article（繁體字）的 HTML，
+ * 测试策略：
+ *   建立含 sidebar（繁体字）+ article（简体字）的 HTML，
  *   觸發 translatePage 並觀察：
- *   - 若取樣正確（從 article），isTraditionalChinese → true → 返回，不翻譯
- *   - 若取樣錯誤（從 body），簡體字污染 → isTraditionalChinese → false → 開始翻譯
- *   斷言：translatePage 應該因偵測到繁中而提前返回（STATE.translating 不會變 true）。
+ *   - 若取样正确（从 article），isSimplifiedChinese → true → 返回，不翻译
+ *   - 若取样错误（从 body），繁体字污染 → isSimplifiedChinese → false → 开始翻译
+ *   断言：translatePage 应该因检测到简中而提前返回（STATE.translating 不会变 true）。
  */
 
 const { JSDOM } = require('jsdom');
@@ -23,16 +23,16 @@ const { JSDOM } = require('jsdom');
 const { contentScriptCodes } = require('./helpers/create-env.cjs');
 
 /**
- * 建立含 sidebar + article 結構的環境。
- * sidebar 含簡體中文，article 含繁體中文。
+ * 建立含 sidebar + article 结构的环境。
+ * sidebar 含繁体中文，article 含简体中文。
  */
 function createEnvWithArticle(options = {}) {
   const {
-    sidebarText = '写点儿长短文 关注我们 热门话题 推荐阅读 联系方式',
-    articleText = '這是一篇繁體中文文章，用來測試頁面層級語言偵測是否正確跳過。' +
-      '台灣的軟體產業近年來蓬勃發展，許多開發者投入開源社群貢獻程式碼。' +
-      '繁體中文排版講究標點符號的使用，例如「引號」和《書名號》都有嚴格規範。' +
-      '這段文字的目的是提供足夠的繁體中文樣本，確保偵測函式能正確判斷語言。',
+    sidebarText = '這裡是繁體中文側欄 追蹤我們 熱門話題 推薦閱讀 聯絡方式',
+    articleText = '这是一篇简体中文文章，用来测试页面层级语言检测是否正确跳过。' +
+      '中国的软件产业近年来持续发展，许多开发者投入开源社区贡献代码。' +
+      '简体中文排版讲究标点符号的使用，例如“引号”和《书名号》都有明确规范。' +
+      '这段文字的目的是提供足够的简体中文样本，确保检测函数能正确判断语言。',
     hasArticle = true,
     url = 'https://medium.com/some-blog/article',
   } = options;
@@ -42,7 +42,7 @@ function createEnvWithArticle(options = {}) {
     : `<div><p>${articleText}</p></div>`;
 
   const html = `<!DOCTYPE html>
-<html lang="zh-TW">
+<html lang="en">
 <head><title>Test</title></head>
 <body>
   <nav><span>${sidebarText}</span></nav>
@@ -66,8 +66,8 @@ function createEnvWithArticle(options = {}) {
     storage: {
       sync: {
         get: jest.fn().mockImplementation((keys) => {
-          // skipTraditionalChinesePage 預設 true（啟用繁中跳過）
-          const store = { skipTraditionalChinesePage: true };
+          // skipSimplifiedChinesePage 預設 true（啟用簡中跳過）
+          const store = { skipSimplifiedChinesePage: true };
           if (typeof keys === 'string') {
             return Promise.resolve({ [keys]: store[keys] });
           }
@@ -100,17 +100,17 @@ function createEnvWithArticle(options = {}) {
   };
 }
 
-describe('v1.1.6: 頁面層級繁中偵測 — 從 <article> 取樣', () => {
+describe('v1.5.0: 頁面層級簡中偵測 — 從 <article> 取樣', () => {
   let env;
 
   afterEach(() => {
     if (env) { env.cleanup(); env = null; }
   });
 
-  test('有 <article>：sidebar 含簡體字不影響偵測，繁中頁面不被翻譯', async () => {
+  test('有 <article>：sidebar 含繁体字不影响检测，简中页面不被翻译', async () => {
     env = createEnvWithArticle();
 
-    // 透過 Debug Bridge 觸發 translatePage
+    // 通过 Debug Bridge 触发 translatePage
     const result = await new Promise(resolve => {
       env.window.addEventListener('shinkansen-debug-response', e => resolve(e.detail), { once: true });
       env.window.dispatchEvent(new env.window.CustomEvent('shinkansen-debug-request', {
@@ -118,48 +118,48 @@ describe('v1.1.6: 頁面層級繁中偵測 — 從 <article> 取樣', () => {
       }));
     });
 
-    // 等一下讓 translatePage 的 async 邏輯跑完
+    // 等一下让 translatePage 的 async 逻辑跑完
     await new Promise(r => setTimeout(r, 500));
 
-    // translatePage 偵測到繁中 → 提前返回 → translating 不會變 true
+    // translatePage 检测到简中 → 提前返回 → translating 不会变 true
     const state = env.shinkansen.getState();
     expect(state.translating).toBe(false);
     expect(state.translated).toBe(false);
   });
 
-  // 註:此負控制組改為純結構性 unit test (不觸發 translatePage)。
-  // 理由:translatePage 的「trad check 早退」與「units=0 早退」兩條路徑都是
-  // 同步完成、STATE 最終一致、無 sendMessage、toast 在 closed shadow root 內
-  // 無法從外部觀察,整合式斷言無法區分。v1.1.6 的真正變動點是 sampling
-  // fallback chain 本身,直接驗證這個邏輯就夠了。
+  // 注:此负控制组改为纯结构性 unit test (不触发 translatePage)。
+  // 理由:translatePage 的“简中检测早退”与“units=0 早退”两条路径都是
+  // 同步完成、STATE 最终一致、无 sendMessage、toast 在 closed shadow root 内
+  // 无法从外部观察,集成式断言无法区分。v1.1.6 的真正变动点是 sampling
+  // fallback chain 本身,直接验证这个逻辑就够了。
   test('無 <article>/<main>:sampling fallback 落到 body,包含 sidebar 污染', async () => {
     env = createEnvWithArticle({
-      hasArticle: false,  // 用 <div> 取代 <article>,沒有 <main> 也沒有 [role="main"]
-      sidebarText: '写点儿长短文 关注我们 热门话题 推荐阅读 联系方式',
+      hasArticle: false,  // 用 <div> 取代 <article>,没有 <main> 也没有 [role="main"]
+      sidebarText: '這裡是繁體中文側欄 追蹤我們 熱門話題 推薦閱讀 聯絡方式',
     });
 
     const doc = env.document;
 
-    // 斷言 1: fallback 鏈三層都找不到 → 會落到 body
+    // 断言 1: fallback 链三层都找不到 → 会落到 body
     expect(doc.querySelector('article')).toBeNull();
     expect(doc.querySelector('main')).toBeNull();
     expect(doc.querySelector('[role="main"]')).toBeNull();
 
-    // 斷言 2: body 取樣會包含 sidebar 的簡體字污染
-    // (這證明 v1.1.6 前的行為 —— 當無 <article> 結構時,sidebar
-    // 污染會進入 sample,導致 isTraditionalChinese 可能誤判)
+    // 断言 2: body 取样会包含 sidebar 的繁体字污染
+    // (这证明 v1.1.6 前的行为 —— 当无 <article> 结构时,sidebar
+    // 污染会进入 sample,导致 isSimplifiedChinese 可能误判)
     const bodySample = (doc.body.textContent || '').slice(0, 2000);
-    expect(bodySample).toContain('写');  // 簡體特徵字
-    expect(bodySample).toContain('这是一篇繁體中文文章'.slice(2));  // article 內容也混在裡面
+    expect(bodySample).toContain('這');  // 繁体字
+    expect(bodySample).toContain('是一篇简体中文文章');  // article 内容也混在里面
 
-    // 斷言 3: 對比 —— 若有 <article> 取樣只會拿 article,不含 sidebar
-    // (這是 v1.1.6 修法的核心行為對照組)
+    // 断言 3: 对比 —— 若有 <article> 取样只会拿 article,不含 sidebar
+    // (这是 v1.1.6 修法的核心行为对照组)
     const articleDoc = createEnvWithArticle({ hasArticle: true });
     try {
       const art = articleDoc.document.querySelector('article');
       expect(art).not.toBeNull();
       const articleSample = (art.textContent || '').slice(0, 2000);
-      expect(articleSample).not.toContain('写');  // sidebar 被排除
+      expect(articleSample).not.toContain('這裡是繁體中文側欄');  // sidebar 被排除
     } finally {
       articleDoc.cleanup();
     }
@@ -167,11 +167,11 @@ describe('v1.1.6: 頁面層級繁中偵測 — 從 <article> 取樣', () => {
 
   test('有 <main>：<article> 不存在時 fallback 到 <main> 取樣', async () => {
     const html = `<!DOCTYPE html>
-<html lang="zh-TW">
+<html lang="en">
 <head><title>Test</title></head>
 <body>
-  <nav><span>写点儿长短文 关注我们 热门话题 推荐阅读 联系方式 数据分析 网络安全 软件开发</span></nav>
-  <main><p>這是一篇繁體中文文章，透過 main 標籤包裹主要內容區域。台灣的開發者社群非常活躍，經常舉辦各種技術研討會和工作坊。</p></main>
+  <nav><span>這裡是繁體中文側欄 追蹤我們 熱門話題 推薦閱讀 聯絡方式 資料分析 網路安全 軟體開發</span></nav>
+  <main><p>这是一篇简体中文文章，通过 main 标签包裹主要内容区域。中国的开发者社区非常活跃，经常举办各种技术研讨会和工作坊。</p></main>
 </body>
 </html>`;
 
@@ -190,7 +190,7 @@ describe('v1.1.6: 頁面層級繁中偵測 — 從 <article> 取樣', () => {
       storage: {
         sync: {
           get: jest.fn().mockImplementation((keys) => {
-            const store = { skipTraditionalChinesePage: true };
+            const store = { skipSimplifiedChinesePage: true };
             if (typeof keys === 'string') return Promise.resolve({ [keys]: store[keys] });
             if (Array.isArray(keys)) {
               const r = {}; keys.forEach(k => { if (k in store) r[k] = store[k]; }); return Promise.resolve(r);
@@ -207,7 +207,7 @@ describe('v1.1.6: 頁面層級繁中偵測 — 從 <article> 取樣', () => {
     for (const code of contentScriptCodes) win.eval(code);
     env = { window: win, document: win.document, chrome: win.chrome, shinkansen: win.__shinkansen, cleanup() { win.close(); } };
 
-    // 觸發翻譯
+    // 触发翻译
     await new Promise(resolve => {
       win.addEventListener('shinkansen-debug-response', e => resolve(e.detail), { once: true });
       win.dispatchEvent(new win.CustomEvent('shinkansen-debug-request', {
@@ -216,7 +216,7 @@ describe('v1.1.6: 頁面層級繁中偵測 — 從 <article> 取樣', () => {
     });
     await new Promise(r => setTimeout(r, 500));
 
-    // <main> 取樣 → 繁體中文 → 不翻譯
+    // <main> 取样 → 简体中文 → 不翻译
     expect(env.shinkansen.getState().translating).toBe(false);
     expect(env.shinkansen.getState().translated).toBe(false);
   });

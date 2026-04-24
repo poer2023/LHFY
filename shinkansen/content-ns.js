@@ -1,4 +1,4 @@
-// content-ns.js — Shinkansen 命名空間、共用狀態、常數、工具函式
+// content-ns.js — LHFY 命名空間、共用狀態、常數、工具函式
 // 這是 content script 拆分後的第一個檔案，建立 window.__SK 命名空間，
 // 後續子模組透過 (function(SK) { ... })(window.__SK) 存取共用資源。
 // 注意：content script 不支援 ES module import，所有邏輯透過全域命名空間共用。
@@ -19,7 +19,7 @@ if (window.__shinkansen_loaded) {
   // ─── 共用狀態 ──────────────────────────────────────────
   SK.STATE = {
     translated: false,
-    translatedBy: null,      // v1.4.0: 'gemini' | 'google' | null
+    translatedBy: null,      // v1.4.0: 'deepseek' | 'gemini' | 'google' | null
     translating: false,      // v0.80: 翻譯進行中（防止重複觸發 + 支援中途取消）
     abortController: null,   // v0.80: AbortController，翻譯中按 Alt+S 或離開頁面時 abort
     cache: new Map(),       // 段落文字 → 譯文
@@ -41,18 +41,28 @@ if (window.__shinkansen_loaded) {
   // （例如從 v1.4.11 升級但使用者還未開過設定頁 / onInstalled 沒觸發）。
   // 內容必須與 lib/storage.js DEFAULT_SETTINGS.translatePresets 保持一致。
   SK.DEFAULT_PRESETS = [
-    { slot: 1, engine: 'gemini', model: 'gemini-3.1-flash-lite-preview', label: 'Flash Lite' },
-    { slot: 2, engine: 'gemini', model: 'gemini-3-flash-preview', label: 'Flash' },
+    { slot: 1, engine: 'deepseek', model: 'deepseek-v4-pro', label: 'V4 Pro' },
+    { slot: 2, engine: 'deepseek', model: 'deepseek-v4-flash', label: 'V4 Flash' },
     { slot: 3, engine: 'google', model: null, label: 'Google MT' },
   ];
 
   // ─── v0.88: 統一 Log 系統 ─────────────────────────────
+  SK.safeRuntimeSendMessage = function safeRuntimeSendMessage(message) {
+    try {
+      const pending = browser.runtime.sendMessage(message);
+      if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+      return pending || null;
+    } catch {
+      return null;
+    }
+  };
+
   SK.sendLog = function sendLog(level, category, message, data) {
     try {
-      browser.runtime.sendMessage({
+      SK.safeRuntimeSendMessage({
         type: 'LOG',
         payload: { level, category, message, data },
-      }).catch(() => {}); // fire-and-forget
+      });
     } catch { /* 靜默 */ }
   };
 

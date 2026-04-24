@@ -1,26 +1,26 @@
-// Regression: lang-detect (對應 v0.76 自動語言偵測 — 繁體中文跳過、簡體照翻)
+// Regression: lang-detect (对应 v1.5.0 自动语言检测 — 简体中文跳过、繁体照翻)
 //
 // Fixture: test/regression/fixtures/lang-detect.html
-// 結構: 多個 <p>，分別是繁體中文、簡體中文、英文、中英混合、純數字、日文、
-//       含年份數字的繁體中文、含繁簡共用字「准」的繁體中文
+// 结构: 多个 <p>，分别是繁体中文、简体中文、英文、中英混合、纯数字、日文、
+//       含年份数字的繁体中文、含繁简共用字“准”的繁体中文
 //
-// 結構通則 (不綁站名):
-//   - CJK 字元佔「字母字元」(剝除數字/標點後) > 50% 且無簡體特徵字 → 繁體中文 → 跳過
-//   - CJK 字元佔多數但含簡體特徵字 → 簡體中文 → 收為候選（送 Gemini 轉繁體）
-//   - CJK 佔比 < 50% 且含字母 → 外文 → 收為候選
-//   - 無任何字母或 CJK → 跳過（純數字/符號）
-//   - 數字/標點不參與比例計算，避免「清領時期 (1683-1895)」被誤判
-//   - 繁簡共用字（准、几、干、里）不在特徵字集中，避免繁體被誤判為簡體
+// 结构通则 (不绑定站名):
+//   - CJK 字符占多数且含足够简体特征字 → 简体中文 → 跳过
+//   - CJK 字符占多数但无简体特征字 → 繁体中文 → 收为候选（送 Gemini 转简体）
+//   - CJK 占比 < 50% 且含字母 → 外文 → 收为候选
+//   - 无任何字母或 CJK → 跳过（纯数字/符号）
+//   - 数字/标点不参与比例计算，避免“清领时期 (1683-1895)”被误判
+//   - 繁简共用字（准、几、干、里）不在特征字集中，避免繁体被误判为简体
 
-// <!-- SANITY-PENDING: 將 isTraditionalChinese 的 CJK 門檻從 0.5 改成 0.0，
-//      應導致繁體段落也被收進來，斷言 1、5、8、9 會 fail -->
+// <!-- SANITY-PENDING: 若 isSimplifiedChinese 过度宽松，把无简体特征字的 CJK 文本也判为简体，
+//      应导致繁体段落被跳过，断言 1、5、8、9 会 fail -->
 
 import { test, expect } from '../fixtures/extension.js';
 import { getShinkansenEvaluator } from './helpers/run-inject.js';
 
 const FIXTURE = 'lang-detect';
 
-test('lang-detect: 繁體中文段落被跳過、簡體中文與外文被收為候選', async ({
+test('lang-detect: 简体中文段落被跳过、繁体中文与外文被收为候选', async ({
   context,
   localServer,
 }) => {
@@ -35,66 +35,66 @@ test('lang-detect: 繁體中文段落被跳過、簡體中文與外文被收為�
   `);
   const units = JSON.parse(result);
 
-  // 收集所有被偵測到的段落的 id
+  // 收集所有被检测到的段落 id
   const collectedIds = units
     .filter((u) => u.id)
     .map((u) => u.id);
 
-  // 斷言 1: 繁體中文段落不在候選中
+  // 断言 1: 繁体中文段落在候选中（需要转成简体）
   expect(
     collectedIds,
-    '繁體中文段落 #trad-chinese 應被跳過',
-  ).not.toContain('trad-chinese');
+    '繁体中文段落 #trad-chinese 应被收为候选',
+  ).toContain('trad-chinese');
 
-  // 斷言 2: 簡體中文段落在候選中（需要翻譯成繁體）
+  // 断言 2: 简体中文段落不在候选中
   expect(
     collectedIds,
-    '簡體中文段落 #simplified-chinese 應被收為候選',
-  ).toContain('simplified-chinese');
+    '简体中文段落 #simplified-chinese 应被跳过',
+  ).not.toContain('simplified-chinese');
 
-  // 斷言 3: 英文段落在候選中
+  // 断言 3: 英文段落在候选中
   expect(
     collectedIds,
-    '英文段落 #english 應被收為候選',
+    '英文段落 #english 应被收为候选',
   ).toContain('english');
 
-  // 斷言 4: 中英混合（英文為主）在候選中
+  // 断言 4: 中英混合（英文为主）在候选中
   expect(
     collectedIds,
-    '英文為主的混合段落 #mixed-en-dominant 應被收為候選',
+    '英文为主的混合段落 #mixed-en-dominant 应被收为候选',
   ).toContain('mixed-en-dominant');
 
-  // 斷言 5: 繁體中文為主（夾少量英文）應被跳過
+  // 断言 5: 繁体中文为主（夹少量英文）应被收为候选
   expect(
     collectedIds,
-    '繁體中文為主的混合段落 #mixed-zh-dominant 應被跳過',
-  ).not.toContain('mixed-zh-dominant');
+    '繁体中文为主的混合段落 #mixed-zh-dominant 应被收为候选',
+  ).toContain('mixed-zh-dominant');
 
-  // 斷言 6: 純數字不在候選中
+  // 断言 6: 纯数字不在候选中
   expect(
     collectedIds,
-    '純數字段落 #pure-numbers 應被跳過',
+    '纯数字段落 #pure-numbers 应被跳过',
   ).not.toContain('pure-numbers');
 
-  // 斷言 7: 日文段落在候選中（日文含平假名/片假名，CJK 佔比可能 >50%
-  // 但平假名不在 CJK Unified Ideographs 範圍內，所以 CJK 漢字佔比會 <50%，
-  // 即使佔比 >50%，日文漢字多與繁體相同但會夾雜假名，不會被誤判為繁體中文）
+  // 断言 7: 日文段落在候选中（日文含平假名/片假名，CJK 占比可能 >50%
+  // 但平假名不在 CJK Unified Ideographs 范围内，所以 CJK 汉字占比会 <50%，
+  // 即使占比 >50%，日文汉字多与繁体相同但会夹杂假名，不会被误判为繁体中文）
   expect(
     collectedIds,
-    '日文段落 #japanese 應被收為候選',
+    '日文段落 #japanese 应被收为候选',
   ).toContain('japanese');
 
-  // 斷言 8: 繁體中文夾年份數字應被跳過（數字不參與比例計算）
+  // 断言 8: 繁体中文夹年份数字应被收为候选（数字不参与比例计算）
   expect(
     collectedIds,
-    '含年份數字的繁體段落 #trad-with-dates 應被跳過',
-  ).not.toContain('trad-with-dates');
+    '含年份数字的繁体段落 #trad-with-dates 应被收为候选',
+  ).toContain('trad-with-dates');
 
-  // 斷言 9: 含繁簡共用字「准」的繁體段落應被跳過（准不在簡體特徵字集中）
+  // 断言 9: 含繁简共用字“准”的繁体段落应被收为候选（准不在简体特征字集中）
   expect(
     collectedIds,
-    '含「核准/批准」的繁體段落 #trad-with-zhun 應被跳過',
-  ).not.toContain('trad-with-zhun');
+    '含“核准/批准”的繁体段落 #trad-with-zhun 应被收为候选',
+  ).toContain('trad-with-zhun');
 
   await page.close();
 });

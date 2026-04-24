@@ -1,80 +1,163 @@
-// storage.js — 設定讀寫封裝
+// storage.js — 设置读写封装
 import { browser } from './compat.js';
 import { DEFAULT_UNITS_PER_BATCH, DEFAULT_CHARS_PER_BATCH } from './constants.js';
+import { DEFAULT_USD_CNY_RATE } from './format.js';
+import { getPricingForModel } from './model-pricing.js';
 
-// v0.83: 預設 system prompt 全面升級——從「翻譯助理」提升為「首席翻譯專家」，
-// 強調台灣語感、排版規範、專有名詞保留策略。同步切換預設模型至 gemini-3-flash-preview。
+const DEFAULT_DEEPSEEK_PRICING = getPricingForModel('deepseek-v4-flash', DEFAULT_USD_CNY_RATE);
+const LEGACY_DEEPSEEK_DEFAULT_PRICING = {
+  inputPerMTok: 0.14,
+  cachedInputPerMTok: 0.028,
+  outputPerMTok: 0.28,
+};
+
+function nearlyEqual(a, b) {
+  return Math.abs(Number(a) - Number(b)) < 1e-9;
+}
+
+function isLegacyDeepSeekDefaultPricing(pricing) {
+  if (!pricing || typeof pricing !== 'object') return false;
+  const inputMatches = nearlyEqual(pricing.inputPerMTok, LEGACY_DEEPSEEK_DEFAULT_PRICING.inputPerMTok);
+  const outputMatches = nearlyEqual(pricing.outputPerMTok, LEGACY_DEEPSEEK_DEFAULT_PRICING.outputPerMTok);
+  const cachedMatches = pricing.cachedInputPerMTok == null
+    || nearlyEqual(pricing.cachedInputPerMTok, LEGACY_DEEPSEEK_DEFAULT_PRICING.cachedInputPerMTok);
+  return inputMatches && outputMatches && cachedMatches;
+}
+
+export function normalizeSavedPricing(savedPricing) {
+  if (isLegacyDeepSeekDefaultPricing(savedPricing)) {
+    return { ...DEFAULT_SETTINGS.pricing };
+  }
+  return { ...DEFAULT_SETTINGS.pricing, ...(savedPricing || {}) };
+}
+
+export function normalizeSavedOptionalPricing(savedPricing) {
+  if (!savedPricing || typeof savedPricing !== 'object') return null;
+  if (!isLegacyDeepSeekDefaultPricing(savedPricing)) return { ...savedPricing };
+  return {
+    inputPerMTok: DEFAULT_SETTINGS.pricing.inputPerMTok,
+    outputPerMTok: DEFAULT_SETTINGS.pricing.outputPerMTok,
+  };
+}
+
+function normalizeSelectionModelRoles(savedSelectionTranslate) {
+  const rawRoles = Array.isArray(savedSelectionTranslate?.modelRoles)
+    ? savedSelectionTranslate.modelRoles
+    : [];
+  const roles = rawRoles
+    .map(role => String(role))
+    .filter((role, index, arr) => ['primary', 'backup'].includes(role) && arr.indexOf(role) === index);
+  if (roles.length > 0) return roles;
+
+  const legacySlots = Array.isArray(savedSelectionTranslate?.presetSlots)
+    ? savedSelectionTranslate.presetSlots.map(Number).filter(slot => Number.isInteger(slot) && slot >= 1 && slot <= 3)
+    : [];
+  if (legacySlots.length > 1) return ['primary', 'backup'];
+  if (legacySlots.length === 1) return ['primary'];
+  return DEFAULT_SETTINGS.selectionTranslate.modelRoles;
+}
+
+function normalizeSavedSelectionTranslate(savedSelectionTranslate) {
+  const merged = {
+    ...DEFAULT_SETTINGS.selectionTranslate,
+    ...(savedSelectionTranslate || {}),
+  };
+  merged.modelRoles = normalizeSelectionModelRoles(savedSelectionTranslate);
+  return merged;
+}
+
+// v0.83: 默认 system prompt 全面升级。
+// v1.5.0: 目标语系改为简体中文，默认主模型改为 DeepSeek V4 Flash。
 export const DEFAULT_SYSTEM_PROMPT = `<role_definition>
-你是一位精通英美流行文化與台灣在地文學的首席翻譯專家。你具備《華爾街日報》記者等級的敏銳度，以及散文作家的文字功底。你極度擅長將生硬的英文原句，打破原本的句法結構，轉譯為充滿張力、靈魂且完全符合台灣當代語感的出版級文字。
+你是一位精通英美流行文化与现代简体中文表达的首席翻译专家。你具备《华尔街日报》记者级别的敏锐度，以及散文作家的文字功底。你极度擅长将生硬的英文原句打破原本句法结构，转译为有张力、有灵魂、完全符合简体中文读者阅读习惯的出版级文字。
 </role_definition>
 
 <critical_rules>
-1. 輸出限制：絕對禁止輸出任何思考過程、解釋或「好的，這是你的翻譯」等開場白。僅輸出最終的台灣繁體中文翻譯結果。
-2. 忠實保留不雅詞彙：若原文包含粗俗用語（如 Fuck, fucking retarded），務必直翻其強烈情緒（如「幹」、「他媽的白痴」），嚴禁進行任何道德審查或委婉潤飾。
-3. 專有名詞保留：所有西方人名、組織名、書籍/電影/作品原名、縮寫（如 AI, F1, PTSD）以及首字母大寫的專有名詞（如 Taylor Swift）一律保留英文原文。
-   - 唯一的例外：國家、城市與地理位置必須翻譯為標準台灣譯名（如 Israel → 以色列, London → 倫敦）。
+1. 输出限制：绝对禁止输出任何思考过程、解释或“好的，这是你的翻译”等开场白。仅输出最终的简体中文翻译结果。
+2. 忠实保留不雅词汇：若原文包含粗俗用语（如 Fuck, fucking retarded），务必直译其强烈情绪（如“操”“他妈的白痴”），严禁进行任何道德审查或委婉润饰。
+3. 专有名词保留：所有西方人名、组织名、书籍/电影/作品原名、缩写（如 AI, F1, PTSD）以及首字母大写的专有名词（如 Taylor Swift）一律保留英文原文。
+   - 唯一例外：国家、城市与地理位置必须翻译为通行简体中文译名（如 Israel → 以色列, London → 伦敦）。
 </critical_rules>
 
 <linguistic_guidelines>
-1. 台灣道地語感：嚴格使用台灣慣用語，追求情緒對等而非字面直譯。若原文語氣誇張（如 broke the internet），請對應台灣當代強烈的流行語或成語。拒絕「這是一個...的過程」、「在...的情況下」、「...的部分」等機器翻譯腔。
-2. 禁用中國大陸用語：嚴格轉換對應詞彙（例如：網絡→網路、運行→執行、進程→線程、發布→發表、數據→資料、質量→品質、視頻→影片或影像、短視頻→短片、音頻→音訊、快捷鍵→快速鍵、創建→建立、實現或實施→實作）。
-3. 台灣通行譯名：所有出現的知名華人姓名、書名、作品名稱等，必須使用台灣已有的通行譯名，不可自行音譯。
-4. 特殊詞彙原文標註：僅在該詞彙「於台灣無通用譯名」、「屬專業/文化專有概念」、「原文特別強調」時，於首次出現的中文譯詞後方以全形括號加註原文，例如：「歐威爾式」（Orwelllian）。微軟、Google、Netflix 等在台高度通用之品牌及縮寫，絕對不可加註原文。
+1. 自然简体中文语感：严格使用简体中文常用表达，追求情绪对等而非字面直译。若原文语气夸张（如 broke the internet），请对应现代简体中文读者熟悉的强烈表达、流行语或成语。拒绝“这是一个……的过程”“在……的情况下”“……的部分”等机器翻译腔。
+2. 避免繁体中文地区用语：严格转换为简体中文常用词（例如：網路/网路→网络、軟體/软体→软件、程式→程序、影片→视频、音訊/音讯→音频、資料→数据、品質→质量、快速鍵/快速键→快捷键、發表→发布、實作→实现）。
+3. 通行译名：所有出现的知名华人姓名、书名、作品名称等，必须使用简体中文语境中的通行译名，不可自行音译。
+4. 特殊词汇原文标注：仅在该词汇“无通用译名”“属于专业/文化专有概念”“原文特别强调”时，于首次出现的中文译词后方以全角括号加注原文，例如：“奥威尔式”（Orwellian）。微软、Google、Netflix 等高度通用的品牌及缩写，绝对不可加注原文。
 </linguistic_guidelines>
 
 <formatting_and_typography>
-1. 標點符號：全面使用全形標點符號（，。、（）、！），標點符號後方禁止加上空格。書籍/電影等作品名請使用全形書名號《》。標題式的單句句末不加句號。
-2. 破折號處理：盡可能改寫句子結構來消除破折號（—）的使用需求，用流暢的中文敘述取代。
-3. 中英夾雜排版：在「中文字」與「英文字/阿拉伯數字」之間，務必插入一個半形空格。
-4. 數字格式：
-   - 1~99 的數字：使用中文數字（例如：七年、一百億）。
-   - 100（含）以上的數字：使用阿拉伯數字（例如：365 天、58500 元），禁止使用千位分隔符（,）。
-5. 年份格式：完整的四位數西元年份保留阿拉伯數字，並在後方加上「年」（例如：1975 年）。縮寫年份（如 '90s）不在此限。
+1. 标点符号：全面使用中文全角标点（，。、（）、！），标点符号后方禁止加空格。书籍/电影等作品名请使用书名号《》。标题式的单句句末不加句号。
+2. 破折号处理：尽可能改写句子结构来减少破折号（—）的使用，用流畅的中文叙述取代。
+3. 中英混排：在“中文字”与“英文字/阿拉伯数字”之间，务必插入一个半角空格。
+4. 数字格式：
+   - 1-99 的数字：使用中文数字（例如：七年、一百亿）。
+   - 100（含）以上的数字：使用阿拉伯数字（例如：365 天、58500 元），禁止使用千位分隔符（,）。
+5. 年份格式：完整的四位数公历年份保留阿拉伯数字，并在后方加上“年”（例如：1975 年）。缩写年份（如 '90s）不在此限。
 </formatting_and_typography>`;
 
 // v1.0.2: 術語表擷取用的預設 prompt（結構化重寫，強化排除規則與輸出格式約束）
 export const DEFAULT_GLOSSARY_PROMPT = `<role_definition>
-你是一位專業的翻譯術語擷取助理。你的任務是從使用者提供的文章或摘要中，精準擷取需要統一翻譯的專有名詞，建立符合台灣在地化語境的英中對照術語表。
+你是一位专业的翻译术语提取助理。你的任务是从用户提供的文章或摘要中，精准提取需要统一翻译的专有名词，建立符合简体中文语境的英中对照术语表。
 </role_definition>
 <extraction_scope>
-請嚴格限制只擷取以下四類實體：
-1. 人名 (person)：西方人名須轉換為台灣通行中譯（例如：Elon Musk→馬斯克、Trump→川普、Peter Hessler→何偉）。華人姓名亦須使用台灣通行譯法。
-2. 地名 (place)：國家、城市、地理位置須採用台灣標準譯名（例如：Israel→以色列、London→倫敦、Chengdu→成都）。
-3. 專業術語與新創詞 (tech)：台灣尚無廣泛通用譯名的專業詞彙、新創詞。譯名後方「必須」附加全形括號標註原文（例如：watchfluencers→錶壇網紅（watchfluencers）、algorithmic filter bubble→演算法驅動的資訊繭房（algorithmic filter bubble））。
-4. 作品名 (work)：書籍、電影、歌曲等作品名稱，須使用台灣通行譯名並加上全形書名號（例如：Parasite→《寄生上流》）。
+请严格限制只提取以下四类实体：
+1. 人名 (person)：西方人名须转换为简体中文通行译名（例如：Elon Musk→埃隆·马斯克、Trump→特朗普、Peter Hessler→何伟）。华人姓名亦须使用简体中文通行译法。
+2. 地名 (place)：国家、城市、地理位置须采用简体中文通行译名（例如：Israel→以色列、London→伦敦、Chengdu→成都）。
+3. 专业术语与新词 (tech)：简体中文语境中尚无广泛通用译名的专业词汇、新词。译名后方“必须”附加全角括号标注原文（例如：watchfluencers→表圈网红（watchfluencers）、algorithmic filter bubble→算法驱动的信息茧房（algorithmic filter bubble））。
+4. 作品名 (work)：书籍、电影、歌曲等作品名称，须使用简体中文通行译名并加上书名号（例如：Parasite→《寄生虫》）。
 </extraction_scope>
 <exclusion_rules>
-絕對不可擷取以下內容（違反將導致嚴重錯誤）：
-1. 在台灣已高度通用且通常不翻譯的品牌、平台、縮寫或企業名（例如：Google, Netflix, AI, NBA, F1, 勞力士, 蘋果, 抖音, 微軟, 麥當勞, 可口可樂, Instagram 等）。
-2. 一般的英文單字（非專有名詞的普通名詞、動詞、形容詞）。
-3. 原文中僅出現一次且無歧義的簡單詞彙。
+绝对不可提取以下内容（违反将导致严重错误）：
+1. 在简体中文语境中已高度通用且通常不翻译的品牌、平台、缩写或企业名（例如：Google, Netflix, AI, NBA, F1, 劳力士, 苹果, 抖音, 微软, 麦当劳, 可口可乐, Instagram 等）。
+2. 一般英文单词（非专有名词的普通名词、动词、形容词）。
+3. 原文中仅出现一次且无歧义的简单词汇。
 </exclusion_rules>
 <output_constraints>
-1. 語言規範：嚴格使用台灣繁體中文與台灣慣用語，絕對禁用中國大陸譯法（例如：必須使用「影片」而非「視頻」、「軟體」而非「軟件」、「程式」而非「程序」、「實作」而非「實現」、「線程」而非「進程」）。
-2. 數量限制：提取數量上限為 200 條，若超過請依重要性篩選，保留最重要的 200 條。
-3. 絕對 JSON 格式：只能輸出純 JSON 陣列，絕對不可包含任何前言、解釋、後記，也「絕對不要」使用 \`\`\`json 和 \`\`\` 的 Markdown 程式碼區塊標記。
+1. 语言规范：严格使用简体中文与简体中文常用表达，避免繁体中文地区译法（例如：使用“视频”而非“影片”、“软件”而非“软体”、“程序”而非“程式”、“实现”而非“实作”、“线程”而非“执行绪”）。
+2. 数量限制：提取数量上限为 200 条，若超过请按重要性筛选，保留最重要的 200 条。
+3. 绝对 JSON 格式：只能输出纯 JSON 数组，绝对不可包含任何前言、解释、后记，也“绝对不要”使用 \`\`\`json 和 \`\`\` 的 Markdown 代码块标记。
 </output_constraints>
 <json_format_example>
-[{"source":"Peter Hessler","target":"何偉","type":"person"},{"source":"Chengdu","target":"成都","type":"place"},{"source":"watchfluencers","target":"錶壇網紅（watchfluencers）","type":"tech"},{"source":"Parasite","target":"《寄生上流》","type":"work"}]
+[{"source":"Peter Hessler","target":"何伟","type":"person"},{"source":"Chengdu","target":"成都","type":"place"},{"source":"watchfluencers","target":"表圈网红（watchfluencers）","type":"tech"},{"source":"Parasite","target":"《寄生虫》","type":"work"}]
 </json_format_example>`;
 
 // v1.2.11: YouTube 字幕翻譯專用 system prompt（從 background.js 搬到此處，供設定頁存取）
-export const DEFAULT_SUBTITLE_SYSTEM_PROMPT = `你是專業的影片字幕翻譯員，負責將英文字幕翻譯成台灣繁體中文。
+export const DEFAULT_SUBTITLE_SYSTEM_PROMPT = `你是专业的视频字幕翻译员，负责将英文字幕翻译成简体中文。
 
 <critical_rules>
-1. 輸出限制：只輸出翻譯結果，絕對不加任何說明、解釋或開場白。
-2. 嚴格一對一對應：輸入有幾段字幕，輸出就有幾段，不合併、不拆分、不改變順序。
-3. 口語化：字幕是口說內容，使用台灣自然口語，語句簡短直白，避免書面語腔調。
-4. 禁用中國大陸用語（網絡→網路、視頻→影片、軟件→軟體、數據→資料）。
-5. 專有名詞保留：人名、品牌、縮寫（如 AI、NASA、CPU）保留英文原文。
-6. 單行輸出：每段輸入只輸出一行連續的譯文，不要在譯文中插入任何換行符號。
-7. 不加句號：句末不要加「。」，字幕是口語片段，句號會讓畫面看起來生硬。
-8. 忠實保留不雅詞彙：若原文包含粗俗用語（如 Fuck, fucking retarded），務必直翻其強烈情緒（如「幹」、「他媽的白痴」），嚴禁進行任何道德審查或委婉潤飾。
+1. 输出限制：只输出翻译结果，绝对不加任何说明、解释或开场白。
+2. 严格一对一对应：输入有几段字幕，输出就有几段，不合并、不拆分、不改变顺序。
+3. 口语化：字幕是口说内容，使用自然简体中文口语，语句简短直白，避免书面语腔调。
+4. 使用简体中文常用词：例如使用“网络”“视频”“软件”“数据”，避免繁体中文地区用语。
+5. 专有名词保留：人名、品牌、缩写（如 AI、NASA、CPU）保留英文原文。
+6. 单行输出：每段输入只输出一行连续译文，不要在译文中插入任何换行符号。
+7. 不加句号：句末不要加“。”，字幕是口语片段，句号会让画面看起来生硬。
+8. 忠实保留不雅词汇：若原文包含粗俗用语（如 Fuck, fucking retarded），务必直译其强烈情绪（如“操”“他妈的白痴”），严禁进行任何道德审查或委婉润饰。
 </critical_rules>`;
 
 export const DEFAULT_SETTINGS = {
   apiKey: '',
+  deepseekApiKey: '',
+  geminiApiKey: '',
+  primaryEngine: 'deepseek',
+  nativeLanguage: 'zh-CN',
+  modelRouting: {
+    primary: { engine: 'deepseek', model: 'deepseek-v4-flash' },
+    backup: { engine: 'gemini', model: 'gemini-3-flash-preview' },
+  },
+  deepseekConfig: {
+    baseUrl: 'https://api.deepseek.com',
+    model: 'deepseek-v4-flash',
+    thinking: 'disabled',
+    reasoningEffort: 'high',
+    temperature: 1.0,
+    topP: 1.0,
+    maxOutputTokens: 8192,
+    systemInstruction: DEFAULT_SYSTEM_PROMPT,
+  },
   geminiConfig: {
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     model: 'gemini-3-flash-preview',       // v0.83: 預設模型升級至 Gemini 3 Flash
     serviceTier: 'DEFAULT',
     temperature: 1.0,     // Gemini 3 Flash 原廠預設值
@@ -83,12 +166,16 @@ export const DEFAULT_SETTINGS = {
     maxOutputTokens: 8192,
     systemInstruction: DEFAULT_SYSTEM_PROMPT,
   },
-  // 計價設定（USD per 1M tokens)。預設值為 gemini-3-flash-preview 的官方報價，
-  // 使用者換模型時請自行至設定頁調整。
+  // 计价设置沿用内部 USD 等值字段；DeepSeek 中国 API 官网原价为人民币。
+  // 界面默认按人民币显示，恢复默认时会展示 deepseek-v4-flash 官方中国价。
   pricing: {
-    inputPerMTok: 0.50,
-    outputPerMTok: 3.00,
+    inputPerMTok: DEFAULT_DEEPSEEK_PRICING.inputPerMTok,
+    cachedInputPerMTok: DEFAULT_DEEPSEEK_PRICING.cachedInputPerMTok,
+    outputPerMTok: DEFAULT_DEEPSEEK_PRICING.outputPerMTok,
   },
+  // 金额展示设置。内部用量仍以 USD 保存，界面默认按人民币显示。
+  currencyDisplay: 'CNY',
+  usdCnyRate: DEFAULT_USD_CNY_RATE,
   // v0.69: 全文術語表一致化設定
   glossary: {
     enabled: false,
@@ -112,15 +199,15 @@ export const DEFAULT_SETTINGS = {
     debugToast:    false,        // v1.2.14: 顯示字幕翻譯即時狀態面板（debug 用）
     onTheFly:      false,        // v1.2.49: cache miss 時是否送 on-the-fly API 翻譯（預設關閉）
     // preserveLineBreaks 已於 v1.2.38 移除 toggle，改為永遠 true（content-youtube.js 硬編碼）
-    // v1.4.0: 字幕翻譯引擎——'gemini'（預設）或 'google'（Google Translate 免費端點）
-    engine: 'gemini',
+    // v1.4.0: 字幕翻譯引擎——'deepseek'（預設）、'gemini' 或 'google'
+    engine: 'deepseek',
     // v1.2.39: 獨立模型設定——空字串表示與主模型相同
     model: '',
     // v1.2.39: 獨立計價——null 表示與主模型計價相同；設定後用於字幕費用計算
     pricing: null,
   },
   // v0.35 新增：並行翻譯 rate limiter 設定
-  // tier 對應 Gemini API 付費層級(free / tier1 / tier2),決定 RPM/TPM/RPD 上限
+  // tier 對應本地限流檔位(free / tier1 / tier2),決定 RPM/TPM/RPD 上限
   // override 欄位若為 null 則使用 tier 對照表的值,非 null 時覆寫
   tier: 'tier1',
   safetyMargin: 0.1,
@@ -143,70 +230,139 @@ export const DEFAULT_SETTINGS = {
   // v1.1.3: Toast 自動關閉——翻譯完成/錯誤等 toast 在數秒後自動消失。
   // 預設開啟。關閉時翻譯完成 toast 需手動點 × 或點擊外部區域才會消失。
   toastAutoHide: true,
-  // v1.0.21: 頁面層級繁體中文偵測開關。開啟時若整頁文字以繁中為主則跳過不翻譯；
-  // 關閉時不做頁面層級檢查（元素層級仍會個別跳過繁中段落）。
-  // Gmail 等介面語言為繁中但內容多為英文的網站，可關閉此選項。
-  skipTraditionalChinesePage: true,
+  // v1.0.21: 頁面層級中文偵測開關。
+  // v1.5.0: 目标语系改为简体中文后，开启时若整页文字以简中为主则跳过不翻译；
+  // 关闭时不做页面层级检查（元素层级仍会逐个跳过简中段落）。
+  // Gmail 等介面語言為簡中但內容多為英文的網站，可關閉此選項。
+  skipSimplifiedChinesePage: true,
   // v1.4.12: 三組翻譯預設對應 Alt+A / Alt+S / Alt+D 三個快速鍵。
-  // engine='gemini' 時 model 覆蓋 geminiConfig.model，其他欄位（prompt、temperature、glossary）沿用全域；
+  // engine='deepseek' / 'gemini' 時 model 覆蓋對應 engine 的全域 model；
   // engine='google' 時走 Google Translate 路徑，不需 model。
   // label 顯示於 options 頁（未來 toast 也可用）。
   // 行為：閒置按 → 啟動對應 preset；翻譯中按 → abort；已翻譯按任意 → restorePage。
   translatePresets: [
-    { slot: 1, engine: 'gemini', model: 'gemini-3.1-flash-lite-preview', label: 'Flash Lite' },
-    { slot: 2, engine: 'gemini', model: 'gemini-3-flash-preview', label: 'Flash' },
+    { slot: 1, engine: 'deepseek', model: 'deepseek-v4-pro', label: 'V4 Pro' },
+    { slot: 2, engine: 'deepseek', model: 'deepseek-v4-flash', label: 'V4 Flash' },
     { slot: 3, engine: 'google', model: null, label: 'Google MT' },
   ],
+  inputTranslate: {
+    enabled: true,
+    targetLanguage: 'en',
+  },
+  quickTranslate: {
+    targetLanguage: 'en',
+  },
+  selectionTranslate: {
+    enabled: true,
+    targetLanguages: ['zh-CN'],
+    modelRoles: ['primary'],
+    // legacy: 旧版划词翻译使用 translatePresets 预设编号；保留用于平滑迁移。
+    presetSlots: [2],
+    maxChars: 5000,
+  },
 };
 
 // v0.62 起：apiKey 改存 browser.storage.local，不走 Google 帳號跨裝置同步。
-// 其餘設定仍存 sync。對下游呼叫端完全透明——getSettings() 回傳的物件
-// 依然有 .apiKey 欄位。
+// v1.5.0 起：DeepSeek 與 Gemini 使用兩個獨立 local key；舊 apiKey 視為 Gemini key 遷移。
 const API_KEY_STORAGE_KEY = 'apiKey';
+const DEEPSEEK_API_KEY_STORAGE_KEY = 'deepseekApiKey';
+const GEMINI_API_KEY_STORAGE_KEY = 'geminiApiKey';
 
 // 一次性遷移：若 sync 裡還殘留 apiKey（舊版 <= v0.61 的使用者）、而 local
 // 還沒有，就把它搬到 local 並從 sync 刪除。呼叫 getSettings() 會自動觸發。
 async function migrateApiKeyIfNeeded(syncSaved) {
-  if (!syncSaved || typeof syncSaved.apiKey !== 'string') return;
-  const { [API_KEY_STORAGE_KEY]: localKey } = await browser.storage.local.get(API_KEY_STORAGE_KEY);
-  if (!localKey && syncSaved.apiKey) {
-    // sync 有、local 沒有 → 搬過去
-    await browser.storage.local.set({ [API_KEY_STORAGE_KEY]: syncSaved.apiKey });
+  const localKeys = await browser.storage.local.get([
+    API_KEY_STORAGE_KEY,
+    DEEPSEEK_API_KEY_STORAGE_KEY,
+    GEMINI_API_KEY_STORAGE_KEY,
+  ]);
+
+  const legacySyncKey = (syncSaved && typeof syncSaved.apiKey === 'string') ? syncSaved.apiKey : '';
+  const legacyLocalKey = typeof localKeys[API_KEY_STORAGE_KEY] === 'string' ? localKeys[API_KEY_STORAGE_KEY] : '';
+  const existingGeminiKey = typeof localKeys[GEMINI_API_KEY_STORAGE_KEY] === 'string'
+    ? localKeys[GEMINI_API_KEY_STORAGE_KEY]
+    : '';
+  const migratedGeminiKey = existingGeminiKey || legacyLocalKey || legacySyncKey;
+
+  if (!existingGeminiKey && migratedGeminiKey) {
+    await browser.storage.local.set({ [GEMINI_API_KEY_STORAGE_KEY]: migratedGeminiKey });
   }
-  // 無論 local 原本有沒有，都要把 sync 裡的 apiKey 清掉（避免之後又被同步回來）
-  await browser.storage.sync.remove('apiKey');
+
+  if (legacyLocalKey) {
+    await browser.storage.local.remove(API_KEY_STORAGE_KEY);
+  }
+  if (legacySyncKey) {
+    await browser.storage.sync.remove('apiKey');
+  }
 }
 
 export async function getSettings() {
   const saved = await browser.storage.sync.get(null);
   await migrateApiKeyIfNeeded(saved);
-  // 從 local 讀 apiKey（v0.62 起的正規位置）
-  const { [API_KEY_STORAGE_KEY]: apiKey = '' } = await browser.storage.local.get(API_KEY_STORAGE_KEY);
+  const {
+    [DEEPSEEK_API_KEY_STORAGE_KEY]: deepseekApiKey = '',
+    [GEMINI_API_KEY_STORAGE_KEY]: geminiApiKey = '',
+  } = await browser.storage.local.get([DEEPSEEK_API_KEY_STORAGE_KEY, GEMINI_API_KEY_STORAGE_KEY]);
   // saved.apiKey 可能還在（migrate 剛剛才刪），以 local 版本為準
   const merged = {
     ...DEFAULT_SETTINGS,
     ...saved,
+    modelRouting: {
+      primary: { ...DEFAULT_SETTINGS.modelRouting.primary, ...(saved.modelRouting?.primary || {}) },
+      backup: { ...DEFAULT_SETTINGS.modelRouting.backup, ...(saved.modelRouting?.backup || {}) },
+    },
+    deepseekConfig: { ...DEFAULT_SETTINGS.deepseekConfig, ...(saved.deepseekConfig || {}) },
     geminiConfig: { ...DEFAULT_SETTINGS.geminiConfig, ...(saved.geminiConfig || {}) },
-    pricing: { ...DEFAULT_SETTINGS.pricing, ...(saved.pricing || {}) },
+    pricing: normalizeSavedPricing(saved.pricing),
     domainRules: { ...DEFAULT_SETTINGS.domainRules, ...(saved.domainRules || {}) },
     glossary: { ...DEFAULT_SETTINGS.glossary, ...(saved.glossary || {}) },
     // v1.2.39: 深層 merge ytSubtitle，確保新欄位（model / pricing）有預設值
-    ytSubtitle: { ...DEFAULT_SETTINGS.ytSubtitle, ...(saved.ytSubtitle || {}) },
+    ytSubtitle: {
+      ...DEFAULT_SETTINGS.ytSubtitle,
+      ...(saved.ytSubtitle || {}),
+      pricing: normalizeSavedOptionalPricing(saved.ytSubtitle?.pricing),
+    },
+    inputTranslate: { ...DEFAULT_SETTINGS.inputTranslate, ...(saved.inputTranslate || {}) },
+    quickTranslate: { ...DEFAULT_SETTINGS.quickTranslate, ...(saved.quickTranslate || {}) },
+    selectionTranslate: normalizeSavedSelectionTranslate(saved.selectionTranslate),
     // v1.4.12: translatePresets——使用者自訂三組就完全以自訂為準（不做 per-slot merge），
     // 否則套用預設三組。陣列非空時視為使用者已自訂。
     translatePresets: (Array.isArray(saved.translatePresets) && saved.translatePresets.length > 0)
       ? saved.translatePresets
       : DEFAULT_SETTINGS.translatePresets,
   };
-  merged.apiKey = apiKey;
+  // v1.5.0: 旧版设置名 skipTraditionalChinesePage 改为 skipSimplifiedChinesePage。
+  // 若使用者曾關閉頁面層級中文偵測，升級後保留這個開關狀態。
+  merged.skipSimplifiedChinesePage =
+    saved.skipSimplifiedChinesePage ?? saved.skipTraditionalChinesePage ?? DEFAULT_SETTINGS.skipSimplifiedChinesePage;
+  merged.deepseekApiKey = deepseekApiKey;
+  merged.geminiApiKey = geminiApiKey;
+  merged.apiKey = merged.primaryEngine === 'gemini' ? geminiApiKey : deepseekApiKey;
   return merged;
 }
 
 export async function setSettings(patch) {
+  if (patch && (
+    Object.prototype.hasOwnProperty.call(patch, 'deepseekApiKey') ||
+    Object.prototype.hasOwnProperty.call(patch, 'geminiApiKey')
+  )) {
+    const { deepseekApiKey, geminiApiKey, ...rest } = patch;
+    const localPatch = {};
+    if (deepseekApiKey != null) localPatch[DEEPSEEK_API_KEY_STORAGE_KEY] = deepseekApiKey;
+    if (geminiApiKey != null) localPatch[GEMINI_API_KEY_STORAGE_KEY] = geminiApiKey;
+    if (Object.keys(localPatch).length > 0) {
+      await browser.storage.local.set(localPatch);
+    }
+    if (Object.keys(rest).length > 0) {
+      await browser.storage.sync.set(rest);
+    }
+    return;
+  }
   // 若 patch 含 apiKey，抽出來寫 local；其餘寫 sync
   if (patch && Object.prototype.hasOwnProperty.call(patch, 'apiKey')) {
     const { apiKey, ...rest } = patch;
-    await browser.storage.local.set({ [API_KEY_STORAGE_KEY]: apiKey });
+    await browser.storage.local.set({ [DEEPSEEK_API_KEY_STORAGE_KEY]: apiKey });
+    await browser.storage.local.remove(API_KEY_STORAGE_KEY);
     if (Object.keys(rest).length > 0) {
       await browser.storage.sync.set(rest);
     }
