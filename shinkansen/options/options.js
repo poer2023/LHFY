@@ -38,24 +38,6 @@ function getGeminiSelectedModel() {
   return el?.value || DEFAULTS.geminiConfig.model;
 }
 
-function syncModelChoiceToEditors() {
-  const primary = parseModelChoice($('primaryModelChoice')?.value, DEFAULTS.modelRouting.primary);
-  if ($('primaryEngine')) $('primaryEngine').value = primary.engine;
-  if (primary.engine === 'deepseek' && $('model')) {
-    const modelSelect = $('model');
-    if ([...modelSelect.options].some(option => option.value === primary.model)) {
-      modelSelect.value = primary.model;
-      toggleCustomModelInput();
-    }
-  }
-  if (primary.engine === 'gemini' && $('geminiModel')) {
-    const geminiModelEl = $('geminiModel');
-    if ([...geminiModelEl.options].some(option => option.value === primary.model)) {
-      geminiModelEl.value = primary.model;
-    }
-  }
-}
-
 // v0.64：切換自行輸入欄位的可見性
 function toggleCustomModelInput() {
   const isCustom = $('model').value === '__custom__';
@@ -101,8 +83,64 @@ const customSelects = new Map();
 const customDateTimes = new Map();
 const DATE_TIME_WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 const VALID_TARGET_LANGUAGES = ['zh-CN', 'en', 'ja', 'zh-TW', 'ko', 'fr', 'es'];
-const VALID_SELECTION_MODEL_ROLES = ['primary', 'backup'];
 const MODEL_CHOICE_SEPARATOR = ':';
+const MODEL_PROVIDER_LABELS = { deepseek: 'DeepSeek', gemini: 'Gemini' };
+const PROVIDER_DEFAULT_MODELS = {
+  deepseek: ['deepseek-v4-flash', 'deepseek-v4-pro'],
+  gemini: ['gemini-3-flash-preview', 'gemini-3.1-flash-lite-preview', 'gemini-3.1-pro-preview'],
+};
+const SAVABLE_TAB_IDS = ['settings', 'gemini', 'shortcuts', 'selection', 'glossary', 'youtube', 'log'];
+const SAVABLE_LOG_FIELD_IDS = new Set(['debugLog', 'ytDebugToast', 'ytOnTheFly']);
+const NON_SETTING_FIELD_IDS = new Set([
+  'import-input',
+  'fixed-domain-select',
+  'fixed-domain-input',
+  'usage-from',
+  'usage-to',
+  'usage-search',
+  'usage-model-filter',
+  'log-category-filter',
+  'log-level-filter',
+  'log-search',
+  'log-autoscroll',
+]);
+const GROUP_FIELD_LABELS = {
+  modelRoutePrimary: '主模型',
+  selectionTargetLanguage: '目标语言',
+  selectionModelRole: '使用模型',
+};
+const FIELD_LABELS = {
+  nativeLanguage: '母语',
+  apiKey: 'DeepSeek API 密钥',
+  deepseekBaseUrl: 'DeepSeek API 地址',
+  geminiApiKey: 'Gemini API 密钥',
+  geminiBaseUrl: 'Gemini API 地址',
+  geminiServiceTier: 'Gemini Service Tier',
+  quickTranslateTarget: '快捷翻译窗口默认目标语言',
+  inputTranslateEnabled: '输入框快捷翻译开关',
+  inputTranslateTarget: '输入框快捷翻译目标语言',
+  selectionTranslateEnabled: '划词翻译开关',
+  glossaryEnabled: '自动术语提取开关',
+  glossaryTemperature: '术语表 Temperature',
+  glossaryTimeout: '术语表超时时间',
+  glossaryPrompt: '术语提取 Prompt',
+  ytEngine: '字幕翻译引擎',
+  ytAutoTranslate: 'YouTube 字幕自动翻译',
+  ytWindowSizeS: '字幕每批覆盖秒数',
+  ytLookaheadS: '字幕提前触发秒数',
+  ytModel: '字幕翻译模型',
+  ytInputPerMTok: '字幕 Input 单价',
+  ytOutputPerMTok: '字幕 Output 单价',
+  ytTemperature: '字幕 Temperature',
+  ytSystemPrompt: '字幕翻译 System Prompt',
+  ytDebugToast: '字幕实时状态面板',
+  ytOnTheFly: 'On-the-fly 备用翻译',
+  debugLog: 'DevTools Console Log',
+};
+let dirtyBaseline = null;
+let currentDirtyFields = [];
+let providerModelCatalog = { deepseek: [], gemini: [] };
+let modelRoutes = [];
 
 function parseModelChoice(value, fallback = { engine: 'deepseek', model: 'deepseek-v4-flash' }) {
   const [engineRaw, ...modelParts] = String(value || '').split(MODEL_CHOICE_SEPARATOR);
@@ -116,20 +154,226 @@ function modelChoiceValue(choice, fallback) {
   return `${normalized.engine || fallback.engine}${MODEL_CHOICE_SEPARATOR}${normalized.model || fallback.model}`;
 }
 
+function normalizeModelProvider(engine) {
+  return engine === 'gemini' ? 'gemini' : 'deepseek';
+}
+
+function normalizeModelRole(role) {
+  const value = String(role || '');
+  if (value === 'primary') return 'primary';
+  if (value === 'backup') return 'backup1';
+  return /^backup\d+$/.test(value) ? value : null;
+}
+
+function normalizeModelRoute(route = {}, fallback = DEFAULTS.modelRouting.primary) {
+  const engine = normalizeModelProvider(route.engine || fallback.engine);
+  const fallbackModel = fallback.engine === engine ? fallback.model : '';
+  const model = String(route.model || fallbackModel || PROVIDER_DEFAULT_MODELS[engine][0] || '').trim();
+  return { engine, model };
+}
+
+function normalizeModelRoutesFromRouting(modelRouting = {}) {
+  const legacyPrimary = normalizeModelRoute(modelRouting.primary, DEFAULTS.modelRouting.primary);
+  const legacyBackup = normalizeModelRoute(modelRouting.backup, DEFAULTS.modelRouting.backup);
+  const rawRoutes = Array.isArray(modelRouting.routes) && modelRouting.routes.length > 0
+    ? modelRouting.routes
+    : [
+        { role: 'primary', ...legacyPrimary },
+        { role: 'backup1', ...legacyBackup },
+      ];
+  const cleaned = rawRoutes
+    .map((route, index) => ({
+      ...normalizeModelRoute(route, index === 0 ? legacyPrimary : legacyBackup),
+      role: normalizeModelRole(route?.role) || (index === 0 ? 'primary' : 'backup'),
+    }))
+    .filter(route => route.model);
+
+  if (cleaned.length === 0) cleaned.push({ role: 'primary', ...DEFAULTS.modelRouting.primary });
+  const primaryIndex = Math.max(0, cleaned.findIndex(route => route.role === 'primary'));
+  const primary = { ...cleaned[primaryIndex], role: 'primary' };
+  const backups = cleaned
+    .filter((_, index) => index !== primaryIndex)
+    .map((route, index) => ({ ...route, role: `backup${index + 1}` }));
+  return [primary, ...backups];
+}
+
+function cloneModelRoutes(routes = modelRoutes) {
+  return normalizeModelRoutesFromRouting({ routes }).map(route => ({
+    role: route.role,
+    engine: route.engine,
+    model: route.model,
+  }));
+}
+
+function modelRouteLabel(route) {
+  if (route.role === 'primary') return '主模型';
+  const index = Number(String(route.role).replace('backup', '')) || 1;
+  return `备用 ${index}`;
+}
+
+function modelRouteDescription(route) {
+  const provider = MODEL_PROVIDER_LABELS[route.engine] || route.engine;
+  return `${provider}${route.model ? ` · ${route.model}` : ''}`;
+}
+
+function getPrimaryModelRoute() {
+  return cloneModelRoutes().find(route => route.role === 'primary') || cloneModelRoutes()[0] || DEFAULTS.modelRouting.primary;
+}
+
+function buildModelRoutingForSave(routes = modelRoutes) {
+  const normalized = cloneModelRoutes(routes);
+  const primary = normalized.find(route => route.role === 'primary') || normalized[0] || DEFAULTS.modelRouting.primary;
+  const firstBackup = normalized.find(route => route.role !== 'primary') || DEFAULTS.modelRouting.backup;
+  return {
+    primary: { engine: primary.engine, model: primary.model },
+    backup: { engine: firstBackup.engine, model: firstBackup.model },
+    routes: normalized,
+  };
+}
+
+function getProviderModelOptions(engine, selectedModel = '') {
+  const models = [
+    ...(providerModelCatalog[engine] || []).map(item => item.id),
+    ...(PROVIDER_DEFAULT_MODELS[engine] || []),
+  ];
+  if (selectedModel) models.unshift(selectedModel);
+  return [...new Set(models.filter(Boolean))];
+}
+
+function optionHtml(value, label = value, selected = false) {
+  const escapeHtml = (input) => String(input || '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[ch]));
+  return `<option value="${escapeHtml(value)}"${selected ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+}
+
+function renderModelRouteList() {
+  const list = $('model-route-list');
+  if (!list) return;
+  modelRoutes = cloneModelRoutes(modelRoutes);
+  list.innerHTML = modelRoutes.map((route) => {
+    const roleLabel = modelRouteLabel(route);
+    const providerOptions = Object.entries(MODEL_PROVIDER_LABELS)
+      .map(([value, label]) => optionHtml(value, label, value === route.engine))
+      .join('');
+    const modelOptions = getProviderModelOptions(route.engine, route.model)
+      .map(model => optionHtml(model, model, model === route.model))
+      .join('');
+    return `
+      <div class="model-route-row" data-role="${route.role}">
+        <label class="model-route-primary">
+          <input type="radio" id="model-route-primary-${route.role}" name="modelRoutePrimary" value="${route.role}" ${route.role === 'primary' ? 'checked' : ''}>
+          <span>${roleLabel}</span>
+        </label>
+        <label class="model-route-provider">
+          模型厂家
+          <select id="model-route-engine-${route.role}" class="model-route-engine" data-role="${route.role}">
+            ${providerOptions}
+          </select>
+        </label>
+        <label class="model-route-model">
+          模型型号
+          <select id="model-route-model-${route.role}" class="model-route-model-select" data-role="${route.role}">
+            ${modelOptions}
+          </select>
+        </label>
+        <button type="button" class="model-route-delete" data-role="${route.role}" ${route.role === 'primary' && modelRoutes.length === 1 ? 'disabled' : ''} aria-label="删除 ${roleLabel}">删除</button>
+      </div>
+    `;
+  }).join('');
+  refreshCustomSelects();
+  syncModelRoutesToDependentOptions();
+}
+
+function readModelRoutesFromUi() {
+  const rows = [...document.querySelectorAll('#model-route-list .model-route-row')];
+  const primaryRole = document.querySelector('input[name="modelRoutePrimary"]:checked')?.value || 'primary';
+  const routes = rows.map((row) => {
+    const role = row.dataset.role;
+    const engine = normalizeModelProvider(row.querySelector('.model-route-engine')?.value);
+    const model = String(row.querySelector('.model-route-model-select')?.value || PROVIDER_DEFAULT_MODELS[engine][0] || '').trim();
+    return { role: role === primaryRole ? 'primary' : 'backup', engine, model };
+  });
+  return normalizeModelRoutesFromRouting({ routes });
+}
+
+function syncModelRoutesFromUi({ rerender = false } = {}) {
+  modelRoutes = readModelRoutesFromUi();
+  if (rerender) renderModelRouteList();
+  else syncModelRoutesToDependentOptions();
+}
+
+function syncModelRoutesToEditors() {
+  const primary = getPrimaryModelRoute();
+  if ($('primaryEngine')) $('primaryEngine').value = primary.engine;
+  if (primary.engine === 'deepseek' && $('model')) {
+    const modelSelect = $('model');
+    if ([...modelSelect.options].some(option => option.value === primary.model)) {
+      modelSelect.value = primary.model;
+    } else {
+      modelSelect.value = '__custom__';
+      $('custom-model-input').value = primary.model;
+    }
+    toggleCustomModelInput();
+  }
+  if (primary.engine === 'gemini' && $('geminiModel')) {
+    const geminiModelEl = $('geminiModel');
+    if (![...geminiModelEl.options].some(option => option.value === primary.model)) {
+      geminiModelEl.add(new Option(`${primary.model}（自定义）`, primary.model));
+    }
+    geminiModelEl.value = primary.model;
+  }
+}
+
+function renderSelectionModelRoleChoices(selectedRoles = []) {
+  const container = $('selection-model-role-list');
+  if (!container) return;
+  const available = cloneModelRoutes();
+  const selected = new Set(normalizeSelectionModelRoles({ modelRoles: selectedRoles }, available));
+  container.innerHTML = available.map((route) => {
+    const checked = selected.has(route.role);
+    return `
+      <label class="switch model-role-choice">
+        <input type="checkbox" id="selectionModel-${route.role}" name="selectionModelRole" value="${route.role}" ${checked ? 'checked' : ''}>
+        <span>${modelRouteLabel(route)} <small>${modelRouteDescription(route)}</small></span>
+      </label>
+    `;
+  }).join('');
+}
+
+function syncModelRoutesToDependentOptions() {
+  syncModelRoutesToEditors();
+  const currentSelection = getCheckedValues('selectionModelRole', []);
+  renderSelectionModelRoleChoices(currentSelection);
+}
+
+function addModelRoute() {
+  const usedGemini = modelRoutes.some(route => route.engine === 'gemini');
+  const engine = usedGemini ? 'deepseek' : 'gemini';
+  modelRoutes = cloneModelRoutes([
+    ...modelRoutes,
+    { role: 'backup', engine, model: getProviderModelOptions(engine)[0] || PROVIDER_DEFAULT_MODELS[engine][0] },
+  ]);
+  renderModelRouteList();
+  markDirty();
+}
+
 function normalizeSelectionModelRoles(selectionTranslate = {}) {
+  const availableRoutes = arguments.length > 1 ? arguments[1] : cloneModelRoutes();
+  const availableRoles = new Set(availableRoutes.map(route => route.role));
   const rawRoles = Array.isArray(selectionTranslate.modelRoles)
     ? selectionTranslate.modelRoles
     : [];
   const roles = rawRoles
-    .map(role => String(role))
-    .filter((role, index, arr) => VALID_SELECTION_MODEL_ROLES.includes(role) && arr.indexOf(role) === index);
+    .map(normalizeModelRole)
+    .filter((role, index, arr) => role && availableRoles.has(role) && arr.indexOf(role) === index);
   if (roles.length > 0) return roles;
 
   // 旧版划词翻译按预设编号选择模型；迁移后只保留“主模型/备用模型”两个角色。
   const legacySlots = Array.isArray(selectionTranslate.presetSlots)
     ? selectionTranslate.presetSlots.map(Number).filter(slot => Number.isInteger(slot) && slot >= 1 && slot <= 3)
     : [];
-  if (legacySlots.length > 1) return ['primary', 'backup'];
+  if (legacySlots.length > 1 && availableRoles.has('backup1')) return ['primary', 'backup1'];
   if (legacySlots.length === 1) return ['primary'];
 
   return DEFAULTS.selectionTranslate.modelRoles || ['primary'];
@@ -137,7 +381,8 @@ function normalizeSelectionModelRoles(selectionTranslate = {}) {
 
 function getSelectionModelRolesForSave() {
   const roles = getCheckedValues('selectionModelRole', [])
-    .filter(value => VALID_SELECTION_MODEL_ROLES.includes(value));
+    .map(normalizeModelRole)
+    .filter((role, index, arr) => role && cloneModelRoutes().some(route => route.role === role) && arr.indexOf(role) === index);
   if (roles.length > 0) return roles;
   const fallback = DEFAULTS.selectionTranslate.modelRoles || ['primary'];
   setCheckedValues('selectionModelRole', fallback);
@@ -710,8 +955,8 @@ function renderPriceSensitiveText() {
   }
   if ($('pricing-description')) {
     $('pricing-description').innerHTML = displayAsCny
-      ? '用于计算翻译成本。当前按人民币显示；DeepSeek 参考价使用中国官网人民币标价，Gemini 参考价按汇率折算显示。切换模型时会自动带入参考价，你也可以手动修改。请至 <a href="https://api-docs.deepseek.com/zh-cn/quick_start/pricing/" target="_blank" rel="noopener">DeepSeek 官方定价页</a> 查询最新费率'
-      : '用于计算翻译成本。当前按美元等值显示；DeepSeek 中国价会按汇率折算，Gemini 保留官方美元价。切换模型时会自动带入参考价，你也可以手动修改。请至 <a href="https://api-docs.deepseek.com/zh-cn/quick_start/pricing/" target="_blank" rel="noopener">DeepSeek 官方定价页</a> 查询最新费率';
+      ? '用于计算翻译成本。当前按人民币显示；DeepSeek 与 Gemini 参考价按官方美元价和汇率折算显示。切换模型时会自动带入参考价，你也可以手动修改。请至 <a href="https://api-docs.deepseek.com/quick_start/pricing/" target="_blank" rel="noopener">DeepSeek 官方定价页</a> 查询最新费率'
+      : '用于计算翻译成本。当前按美元显示；DeepSeek 与 Gemini 参考价保留官方美元价。切换模型时会自动带入参考价，你也可以手动修改。请至 <a href="https://api-docs.deepseek.com/quick_start/pricing/" target="_blank" rel="noopener">DeepSeek 官方定价页</a> 查询最新费率';
   }
   if ($('inputPerMTokLabel')) $('inputPerMTokLabel').textContent = `Input cache miss 单价（${unit} / 1M tokens）`;
   if ($('cachedInputPerMTokLabel')) $('cachedInputPerMTokLabel').textContent = `Input cache hit 单价（${unit} / 1M tokens）`;
@@ -805,6 +1050,35 @@ function handleCurrencyDisplayChange() {
   syncPricingDisplayCurrency();
 }
 
+function normalizeCatalogModels(models = []) {
+  const seen = new Set();
+  return (Array.isArray(models) ? models : [])
+    .map((item) => {
+      const id = typeof item === 'string' ? item : item?.id;
+      return String(id || '').trim();
+    })
+    .filter((id) => {
+      if (!id || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    })
+    .map(id => ({ id }));
+}
+
+function normalizeProviderModelCatalog(catalog = {}) {
+  return {
+    deepseek: normalizeCatalogModels(catalog.deepseek),
+    gemini: normalizeCatalogModels(catalog.gemini),
+  };
+}
+
+function cloneProviderModelCatalog() {
+  return {
+    deepseek: providerModelCatalog.deepseek.map(model => ({ id: model.id })),
+    gemini: providerModelCatalog.gemini.map(model => ({ id: model.id })),
+  };
+}
+
 async function load() {
   const saved = await browser.storage.sync.get(null);
   const {
@@ -815,10 +1089,7 @@ async function load() {
   const s = {
     ...DEFAULTS,
     ...saved,
-    modelRouting: {
-      primary: { ...DEFAULTS.modelRouting.primary, ...(saved.modelRouting?.primary || {}) },
-      backup: { ...DEFAULTS.modelRouting.backup, ...(saved.modelRouting?.backup || {}) },
-    },
+    modelRouting: buildModelRoutingForSave(normalizeModelRoutesFromRouting(saved.modelRouting || DEFAULTS.modelRouting)),
     deepseekConfig: { ...DEFAULTS.deepseekConfig, ...(saved.deepseekConfig || {}) },
     geminiConfig: { ...DEFAULTS.geminiConfig, ...(saved.geminiConfig || {}) },
     pricing: normalizeSavedPricing(saved.pricing),
@@ -832,27 +1103,25 @@ async function load() {
     selectionTranslate: {
       ...DEFAULTS.selectionTranslate,
       ...(saved.selectionTranslate || {}),
-      modelRoles: normalizeSelectionModelRoles(saved.selectionTranslate || {}),
+      modelRoles: Array.isArray(saved.selectionTranslate?.modelRoles)
+        ? saved.selectionTranslate.modelRoles
+        : DEFAULTS.selectionTranslate.modelRoles,
     },
     deepseekApiKey,
     geminiApiKey: geminiApiKey || legacyApiKey,
   };
   lastLoadedSettings = s;
+  providerModelCatalog = normalizeProviderModelCatalog(s.modelCatalog);
+  modelRoutes = normalizeModelRoutesFromRouting(s.modelRouting);
+  s.selectionTranslate.modelRoles = normalizeSelectionModelRoles(s.selectionTranslate);
   $('apiKey').value = s.deepseekApiKey;
   if ($('geminiApiKey')) $('geminiApiKey').value = s.geminiApiKey;
   if ($('deepseekBaseUrl')) $('deepseekBaseUrl').value = s.deepseekConfig.baseUrl || DEFAULTS.deepseekConfig.baseUrl;
   if ($('geminiBaseUrl')) $('geminiBaseUrl').value = s.geminiConfig.baseUrl || DEFAULTS.geminiConfig.baseUrl;
-  const primaryRouting = s.modelRouting?.primary || {
-    engine: s.primaryEngine || 'deepseek',
-    model: s.primaryEngine === 'gemini' ? s.geminiConfig.model : s.deepseekConfig.model,
-  };
-  const backupRouting = s.modelRouting?.backup || DEFAULTS.modelRouting.backup;
-  if ($('primaryModelChoice')) $('primaryModelChoice').value = modelChoiceValue(primaryRouting, DEFAULTS.modelRouting.primary);
-  if ($('backupModelChoice')) $('backupModelChoice').value = modelChoiceValue(backupRouting, DEFAULTS.modelRouting.backup);
   if ($('nativeLanguage')) $('nativeLanguage').value = VALID_TARGET_LANGUAGES.includes(s.nativeLanguage)
     ? s.nativeLanguage
     : DEFAULTS.nativeLanguage;
-  if ($('primaryEngine')) $('primaryEngine').value = primaryRouting.engine || s.primaryEngine || 'deepseek';
+  renderModelRouteList();
   const modelSelect = $('model');
   const savedModel = s.deepseekConfig.model;
   const hasOption = [...modelSelect.options].some((o) => o.value === savedModel);
@@ -938,7 +1207,7 @@ async function load() {
   $('selectionTranslateEnabled').checked = selectionTranslate.enabled !== false;
   reorderSortableChoices('selection-language-list', selectionTranslate.targetLanguages || DEFAULTS.selectionTranslate.targetLanguages);
   setCheckedValues('selectionTargetLanguage', selectionTranslate.targetLanguages || DEFAULTS.selectionTranslate.targetLanguages);
-  setCheckedValues('selectionModelRole', normalizeSelectionModelRoles(selectionTranslate));
+  renderSelectionModelRoleChoices(normalizeSelectionModelRoles(selectionTranslate));
   syncSortableCheckedGroups('selection-language-list');
 
   // v1.0.29: 固定術語表
@@ -980,21 +1249,27 @@ async function load() {
     : DEFAULTS.translatePresets;
   for (const slot of [1, 2, 3]) {
     const p = presets.find(x => x.slot === slot) || DEFAULTS.translatePresets.find(x => x.slot === slot);
+    const routeForPreset = p.role ? modelRoutes.find(route => route.role === normalizeModelRole(p.role)) : null;
     $(`preset-label-${slot}`).value = p.label || '';
-    $(`preset-engine-${slot}`).value =
-      p.engine === 'google' ? 'google'
-        : (p.engine === 'gemini' ? 'gemini' : 'deepseek');
+    $(`preset-engine-${slot}`).value = routeForPreset
+      ? routeForPreset.engine
+      : (p.engine === 'google' ? 'google'
+        : (p.engine === 'gemini' ? 'gemini' : 'deepseek'));
     const modelSel = $(`preset-model-${slot}`);
-    if (p.model && [...modelSel.options].some(o => o.value === p.model)) {
-      modelSel.value = p.model;
+    const presetModel = routeForPreset?.model || p.model;
+    if (presetModel && [...modelSel.options].some(o => o.value === presetModel)) {
+      modelSel.value = presetModel;
     } else {
-      modelSel.value = p.engine === 'gemini' ? 'gemini-3-flash-preview' : 'deepseek-v4-flash';
+      modelSel.value = (routeForPreset?.engine || p.engine) === 'gemini' ? 'gemini-3-flash-preview' : 'deepseek-v4-flash';
     }
     updatePresetModelVisibility(slot);
   }
   refreshPresetKeyBindings();
-  syncModelChoiceToEditors();
+  syncModelRoutesToDependentOptions();
   refreshCustomSelects();
+  updateApiUrlPreviews();
+  renderProviderModelCatalogs();
+  setDirtyBaselineFromCurrent();
 }
 
 // v1.4.13: engine='google' 時隱藏 model 欄
@@ -1048,17 +1323,15 @@ async function save() {
     ...DEFAULTS.deepseekConfig,
     ...(lastLoadedSettings?.deepseekConfig || {}),
   };
-  const primaryRouting = parseModelChoice($('primaryModelChoice')?.value, DEFAULTS.modelRouting.primary);
-  const backupRouting = parseModelChoice($('backupModelChoice')?.value, DEFAULTS.modelRouting.backup);
+  modelRoutes = readModelRoutesFromUi();
+  const modelRouting = buildModelRoutingForSave(modelRoutes);
+  const primaryRouting = modelRouting.primary;
   const selectedDeepSeekModel = primaryRouting.engine === 'deepseek' ? primaryRouting.model : getSelectedModel();
   const selectedGeminiModel = primaryRouting.engine === 'gemini' ? primaryRouting.model : getGeminiSelectedModel();
   const settings = {
     primaryEngine: primaryRouting.engine,
     nativeLanguage: $('nativeLanguage')?.value || DEFAULTS.nativeLanguage,
-    modelRouting: {
-      primary: primaryRouting,
-      backup: backupRouting,
-    },
+    modelRouting,
     deepseekConfig: {
       ...previousDeepSeekConfig,
       baseUrl: ($('deepseekBaseUrl')?.value || DEFAULTS.deepseekConfig.baseUrl).trim(),
@@ -1142,6 +1415,10 @@ async function save() {
     },
     // v1.4.13: 三組 preset 快速鍵
     translatePresets: [1, 2, 3].map(slot => {
+      if (slot === 2) return { slot, role: 'primary', label: '主模型' };
+      if (slot === 1 && modelRoutes.some(route => route.role === 'backup1')) {
+        return { slot, role: 'backup1', label: '备用 1' };
+      }
       const engineValue = $(`preset-engine-${slot}`).value;
       const engine = engineValue === 'google' ? 'google' : (engineValue === 'gemini' ? 'gemini' : 'deepseek');
       const model = engine === 'google' ? null : ($(`preset-model-${slot}`).value || null);
@@ -1150,6 +1427,7 @@ async function save() {
         : (($(`preset-label-${slot}`).value || '').trim() || `预设 ${slot}`);
       return { slot, engine, model, label };
     }),
+    modelCatalog: cloneProviderModelCatalog(),
     // v1.0.29: 固定術語表（save 前先同步 UI → 記憶體）
     fixedGlossary: (() => {
       // 同步全域表格的最新 UI 值
@@ -1171,6 +1449,7 @@ async function save() {
   await browser.storage.sync.set(settings);
   lastLoadedSettings = { ...lastLoadedSettings, ...settings };
   syncPricingDisplayCurrency();
+  setDirtyBaselineFromCurrent();
   // v0.94: 顯示綠色已儲存提示條
   showSaveBar('saved', '设置已保存');
 }
@@ -1216,22 +1495,394 @@ $('ytModel').addEventListener('change', () => {
 
 // ─── v0.94: 儲存狀態提示條 ──────────────────────────────────
 let saveBarHideTimer = null;
-function showSaveBar(state, text) {
+function showSaveBar(state, text, fields = []) {
   const bar = $('save-bar');
-  bar.textContent = text;
   bar.className = 'save-bar ' + state; // 'dirty' 或 'saved'
   bar.hidden = false;
   if (saveBarHideTimer) clearTimeout(saveBarHideTimer);
+  saveBarHideTimer = null;
   if (state === 'saved') {
+    bar.textContent = text;
     saveBarHideTimer = setTimeout(() => { bar.hidden = true; }, 3000);
+    return;
+  }
+  renderDirtySaveBar(bar, fields);
+}
+
+function markDirty() {
+  updateDirtySummary();
+}
+
+function getTabTitle(tabId) {
+  const panel = $(`tab-${tabId}`);
+  return panel?.dataset.title || document.querySelector(`.tab-btn[data-tab="${tabId}"]`)?.textContent.trim() || tabId;
+}
+
+function isInsideHiddenSection(el) {
+  const hidden = el.closest('[hidden]');
+  return Boolean(hidden && !hidden.classList.contains('native-select-hidden'));
+}
+
+function getFieldValue(el) {
+  if (!el) return '';
+  if (el.type === 'checkbox' || el.type === 'radio') return Boolean(el.checked);
+  if (el.tagName === 'SELECT' && el.multiple) {
+    return [...el.selectedOptions].map(option => option.value);
+  }
+  return el.value ?? '';
+}
+
+function getFieldSignature(value) {
+  return JSON.stringify(value);
+}
+
+function escapeCssValue(value) {
+  if (globalThis.CSS?.escape) return CSS.escape(value);
+  return String(value).replace(/["\\]/g, '\\$&');
+}
+
+function stripControlText(label) {
+  const clone = label.cloneNode(true);
+  clone.querySelectorAll('input, select, textarea, button, small, .custom-select, .custom-datetime').forEach(node => node.remove());
+  return clone.textContent.replace(/\s+/g, ' ').trim();
+}
+
+function inferFieldLabel(el) {
+  if (FIELD_LABELS[el.id]) return FIELD_LABELS[el.id];
+  if (el.name && GROUP_FIELD_LABELS[el.name]) return GROUP_FIELD_LABELS[el.name];
+  const label = el.closest('label');
+  if (label) {
+    const text = stripControlText(label);
+    if (text) return text;
+  }
+  const sectionTitle = el.closest('section')?.querySelector('h2')?.textContent.trim();
+  return sectionTitle || el.id || el.name || '未命名字段';
+}
+
+function shouldSkipSettingControl(el) {
+  if (!el || NON_SETTING_FIELD_IDS.has(el.id)) return true;
+  const type = (el.type || '').toLowerCase();
+  if (['button', 'submit', 'reset', 'file', 'hidden'].includes(type)) return true;
+  if (el.matches('.fg-source, .fg-target')) return true;
+  if (isInsideHiddenSection(el)) return true;
+  const panel = el.closest('.tab-panel');
+  if (!panel?.id) return true;
+  const tabId = panel.id.replace(/^tab-/, '');
+  if (!SAVABLE_TAB_IDS.includes(tabId)) return true;
+  if (tabId === 'log' && !SAVABLE_LOG_FIELD_IDS.has(el.id)) return true;
+  if (!el.id && !el.name) return true;
+  return false;
+}
+
+function fieldMetaFromControl(el, key, label = inferFieldLabel(el)) {
+  const panel = el.closest('.tab-panel');
+  const tabId = panel.id.replace(/^tab-/, '');
+  return {
+    key,
+    tabId,
+    tabTitle: getTabTitle(tabId),
+    label,
+    elementId: el.id || '',
+    groupName: el.name || '',
+    type: 'control',
+  };
+}
+
+function getGroupedFieldValue(name) {
+  const inputs = [...document.querySelectorAll(`input[name="${escapeCssValue(name)}"]`)]
+    .filter(input => !shouldSkipSettingControl(input));
+  return inputs.filter(input => input.checked).map(input => input.value);
+}
+
+function addField(fields, field) {
+  fields.set(field.key, {
+    ...field,
+    signature: getFieldSignature(field.value),
+  });
+}
+
+function cleanGlossaryEntries(entries = []) {
+  return entries
+    .map(entry => ({
+      source: String(entry?.source || '').trim(),
+      target: String(entry?.target || '').trim(),
+    }))
+    .filter(entry => entry.source || entry.target);
+}
+
+function getGlossaryUiSnapshot() {
+  const globalEntries = $('fixed-global-tbody')
+    ? readGlossaryTableEntries($('fixed-global-tbody'))
+    : (fixedGlossary.global || []);
+  const byDomain = {};
+  for (const [domain, entries] of Object.entries(fixedGlossary.byDomain || {})) {
+    byDomain[domain] = cleanGlossaryEntries(entries);
+  }
+  if (currentDomain && byDomain[currentDomain] && $('fixed-domain-tbody')) {
+    byDomain[currentDomain] = readGlossaryTableEntries($('fixed-domain-tbody'));
+  }
+  for (const domain of Object.keys(byDomain)) {
+    byDomain[domain] = cleanGlossaryEntries(byDomain[domain]);
+    if (byDomain[domain].length === 0) delete byDomain[domain];
+  }
+  return {
+    global: cleanGlossaryEntries(globalEntries),
+    byDomain,
+  };
+}
+
+function collectSettingFields() {
+  const fields = new Map();
+  const groupedNames = new Set();
+
+  document.querySelectorAll('.tab-panel input, .tab-panel select, .tab-panel textarea').forEach((el) => {
+    if (shouldSkipSettingControl(el)) return;
+    if (el.name && GROUP_FIELD_LABELS[el.name]) {
+      if (groupedNames.has(el.name)) return;
+      groupedNames.add(el.name);
+      const key = `name:${el.name}`;
+      addField(fields, {
+        ...fieldMetaFromControl(el, key, GROUP_FIELD_LABELS[el.name]),
+        value: getGroupedFieldValue(el.name),
+        type: 'group',
+      });
+      return;
+    }
+    const key = `id:${el.id}`;
+    addField(fields, {
+      ...fieldMetaFromControl(el, key),
+      value: getFieldValue(el),
+    });
+  });
+
+  const glossary = getGlossaryUiSnapshot();
+  addField(fields, {
+    key: 'glossary:global',
+    tabId: 'glossary',
+    tabTitle: getTabTitle('glossary'),
+    label: '固定术语表：全局',
+    type: 'glossary-global',
+    value: glossary.global,
+  });
+  for (const domain of Object.keys(glossary.byDomain).sort()) {
+    addField(fields, {
+      key: `glossary:domain:${domain}`,
+      tabId: 'glossary',
+      tabTitle: getTabTitle('glossary'),
+      label: `固定术语表：${domain}`,
+      type: 'glossary-domain',
+      domain,
+      value: glossary.byDomain[domain],
+    });
+  }
+
+  return fields;
+}
+
+function setDirtyBaselineFromCurrent() {
+  dirtyBaseline = collectSettingFields();
+  currentDirtyFields = [];
+  renderDirtyState([]);
+}
+
+function getDirtyFields() {
+  if (!dirtyBaseline) return [];
+  const current = collectSettingFields();
+  const keys = new Set([...dirtyBaseline.keys(), ...current.keys()]);
+  const dirty = [];
+  for (const key of keys) {
+    const before = dirtyBaseline.get(key);
+    const after = current.get(key);
+    if ((before?.signature || '') === (after?.signature || '')) continue;
+    dirty.push({
+      ...(after || before),
+      wasRemoved: Boolean(before && !after),
+    });
+  }
+  dirty.sort((a, b) =>
+    SAVABLE_TAB_IDS.indexOf(a.tabId) - SAVABLE_TAB_IDS.indexOf(b.tabId) ||
+    a.label.localeCompare(b.label, 'zh-Hans')
+  );
+  return dirty;
+}
+
+function groupDirtyFieldsByTab(fields) {
+  const groups = new Map();
+  for (const field of fields) {
+    if (!groups.has(field.tabId)) {
+      groups.set(field.tabId, {
+        tabId: field.tabId,
+        tabTitle: field.tabTitle,
+        fields: [],
+      });
+    }
+    groups.get(field.tabId).fields.push(field);
+  }
+  return [...groups.values()];
+}
+
+function renderDirtySaveBar(bar, fields) {
+  bar.textContent = '';
+  const groups = groupDirtyFieldsByTab(fields);
+  const content = document.createElement('div');
+  content.className = 'save-bar-content';
+
+  const title = document.createElement('div');
+  title.className = 'save-bar-title';
+  title.textContent = `有未保存的更改：${groups.length} 个页面 / ${fields.length} 个字段`;
+  content.appendChild(title);
+
+  const list = document.createElement('div');
+  list.className = 'save-bar-dirty-list';
+  for (const field of fields) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'dirty-field-pill';
+    btn.dataset.dirtyKey = field.key;
+    btn.title = `${field.tabTitle}：${field.label}`;
+    const tab = document.createElement('span');
+    tab.textContent = field.tabTitle;
+    const label = document.createElement('strong');
+    label.textContent = field.label;
+    btn.append(tab, label);
+    list.appendChild(btn);
+  }
+  content.appendChild(list);
+  bar.appendChild(content);
+}
+
+function renderDirtyTabBadges(fields) {
+  const counts = new Map();
+  for (const field of fields) counts.set(field.tabId, (counts.get(field.tabId) || 0) + 1);
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.querySelector('.dirty-count')?.remove();
+    const count = counts.get(btn.dataset.tab) || 0;
+    btn.classList.toggle('has-dirty', count > 0);
+    if (count === 0) return;
+    const badge = document.createElement('span');
+    badge.className = 'dirty-count';
+    badge.textContent = String(count);
+    badge.setAttribute('aria-label', `${count} 个未保存字段`);
+    btn.appendChild(badge);
+  });
+}
+
+function clearDirtyFieldMarkers() {
+  document.querySelectorAll('.dirty-field, .dirty-field-pulse').forEach((el) => {
+    el.classList.remove('dirty-field', 'dirty-field-pulse');
+  });
+}
+
+function getFieldTarget(field) {
+  if (field.type === 'glossary-global') return $('fixed-global-table') || $('fixed-global-add');
+  if (field.type === 'glossary-domain') {
+    if (field.domain && currentDomain === field.domain) return $('fixed-domain-table') || $('fixed-domain-panel');
+    return $('fixed-domain-select');
+  }
+  if (field.elementId) return $(field.elementId);
+  if (field.groupName) return document.querySelector(`[name="${escapeCssValue(field.groupName)}"]`);
+  return null;
+}
+
+function getVisibleFieldTarget(target) {
+  if (!target) return null;
+  if (target.classList?.contains('native-select-hidden')) {
+    return target.nextElementSibling?.querySelector('.custom-select-trigger') || target.nextElementSibling || target;
+  }
+  if (target.classList?.contains('native-datetime-hidden')) {
+    return target.nextElementSibling?.querySelector('.custom-datetime-trigger') || target.nextElementSibling || target;
+  }
+  if (target.type === 'checkbox' || target.type === 'radio') {
+    return target.closest('.sortable-choice-list') || target.closest('label') || target;
+  }
+  return target;
+}
+
+function getDirtyMarkerContainer(field) {
+  const target = getFieldTarget(field);
+  const visibleTarget = getVisibleFieldTarget(target);
+  if (field.type === 'glossary-global') return $('fixed-global-table')?.closest('.glossary-table-wrapper') || visibleTarget;
+  if (field.type === 'glossary-domain') {
+    if (field.domain && currentDomain === field.domain) {
+      return $('fixed-domain-table')?.closest('.glossary-table-wrapper') || visibleTarget;
+    }
+    return $('fixed-domain-select')?.closest('.glossary-domain-controls') || visibleTarget;
+  }
+  return visibleTarget?.closest('label, .model-setting-item, .setting-input-combo, .settings-inline-row, .sortable-choice-list, section') || visibleTarget;
+}
+
+function renderDirtyFieldMarkers(fields) {
+  clearDirtyFieldMarkers();
+  for (const field of fields) {
+    const container = getDirtyMarkerContainer(field);
+    if (container) container.classList.add('dirty-field');
   }
 }
-function markDirty() {
-  const bar = $('save-bar');
-  // 若目前是「已儲存」狀態，不立即覆蓋（等它自己消失）
-  if (bar.classList.contains('saved') && !bar.hidden) return;
-  showSaveBar('dirty', '有未保存的更改');
+
+function renderDirtyState(fields) {
+  renderDirtyTabBadges(fields);
+  renderDirtyFieldMarkers(fields);
 }
+
+function updateDirtySummary() {
+  const fields = getDirtyFields();
+  currentDirtyFields = fields;
+  renderDirtyState(fields);
+  const bar = $('save-bar');
+  if (fields.length === 0) {
+    if (bar.classList.contains('dirty')) bar.hidden = true;
+    return;
+  }
+  showSaveBar('dirty', '', fields);
+}
+
+function activateTab(tabId) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabId));
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === `tab-${tabId}`));
+  if (tabId === 'usage') loadUsageData();
+  if (tabId === 'log') startLogPolling();
+  else stopLogPolling();
+  renderDirtyFieldMarkers(currentDirtyFields);
+}
+
+function focusDirtyField(field) {
+  let target = getFieldTarget(field);
+  if (field.type === 'glossary-domain' && field.domain && fixedGlossary.byDomain[field.domain]) {
+    if (currentDomain && fixedGlossary.byDomain[currentDomain] && $('fixed-domain-tbody')) {
+      fixedGlossary.byDomain[currentDomain] = readGlossaryTableEntries($('fixed-domain-tbody'));
+    }
+    $('fixed-domain-select').value = field.domain;
+    showDomainPanel(field.domain);
+    refreshCustomSelects();
+    target = getFieldTarget(field);
+  }
+
+  const visibleTarget = getVisibleFieldTarget(target);
+  const marker = getDirtyMarkerContainer(field) || visibleTarget;
+  if (!visibleTarget && !marker) return;
+  const scrollTarget = marker || visibleTarget;
+  scrollTarget.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  setTimeout(() => {
+    const focusTarget = getVisibleFieldTarget(getFieldTarget(field)) || visibleTarget;
+    focusTarget?.focus?.({ preventScroll: true });
+    const pulseTarget = getDirtyMarkerContainer(field) || focusTarget;
+    pulseTarget?.classList.add('dirty-field-pulse');
+    setTimeout(() => pulseTarget?.classList.remove('dirty-field-pulse'), 1200);
+  }, 220);
+}
+
+function jumpToDirtyField(key) {
+  const field = currentDirtyFields.find(item => item.key === key);
+  if (!field) return;
+  activateTab(field.tabId);
+  focusDirtyField(field);
+}
+
+$('save-bar').addEventListener('click', (event) => {
+  const target = event.target.closest('[data-dirty-key]');
+  if (!target) return;
+  jumpToDirtyField(target.dataset.dirtyKey);
+});
 
 function syncSortableCheckedGroups(listId) {
   const list = $(listId);
@@ -1311,64 +1962,189 @@ function initSortableChoiceList(listId) {
 function renderProviderModelList(containerId, models = []) {
   const container = $(containerId);
   if (!container) return;
+  const providerLabel = container.dataset.providerLabel || '';
   container.hidden = false;
+  const headerHtml = `
+    <div class="provider-model-card-header">
+      <strong>${providerLabel}</strong>
+    </div>
+  `;
   if (!models.length) {
-    container.innerHTML = '<div class="model-list-row"><span>没有返回可用模型</span><span class="model-list-price unknown">请检查接口权限</span></div>';
+    container.innerHTML = headerHtml +
+      '<div class="provider-model-row empty"><span>尚未获取模型列表</span></div>';
+    updateProviderModelCount(container, 0);
     return;
   }
   const escapeHtml = (value) => String(value || '').replace(/[&<>"']/g, ch => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[ch]));
-  container.innerHTML = models.map(model => `
-    <div class="model-list-row">
-      <strong>${escapeHtml(model.id)}</strong>
-      <span class="model-list-price ${model.hasKnownPricing ? '' : 'unknown'}">${escapeHtml(model.pricing)}</span>
+  const providerInitial = providerLabel.slice(0, 1).toUpperCase() || 'M';
+  container.innerHTML = headerHtml + models.map(model => `
+    <div class="provider-model-row" data-model-id="${escapeHtml(model.id)}">
+      <span class="provider-model-icon">${escapeHtml(providerInitial)}</span>
+      <span class="provider-model-name">${escapeHtml(model.id)}</span>
+      <span class="provider-model-meta">接口返回</span>
+      <button type="button" class="provider-model-delete" title="删除此型号" aria-label="删除 ${escapeHtml(model.id)}">−</button>
     </div>
   `).join('');
+  updateProviderModelCount(container, models.length);
+}
+
+function updateProviderModelCount(container, count) {
+  const badge = container.closest('.model-setting-item')?.querySelector('.model-count-badge');
+  if (badge) badge.textContent = String(count);
+}
+
+function renderProviderModelCatalog(provider) {
+  const listId = provider === 'gemini' ? 'gemini-model-list' : 'deepseek-model-list';
+  renderProviderModelList(listId, providerModelCatalog[provider] || []);
+}
+
+function renderProviderModelCatalogs() {
+  renderProviderModelCatalog('deepseek');
+  renderProviderModelCatalog('gemini');
+}
+
+async function persistProviderModelCatalog() {
+  const modelCatalog = cloneProviderModelCatalog();
+  await browser.storage.sync.set({ modelCatalog });
+  lastLoadedSettings = { ...lastLoadedSettings, modelCatalog };
+}
+
+async function setProviderCatalogModels(provider, models = []) {
+  if ($('model-route-list')) modelRoutes = readModelRoutesFromUi();
+  providerModelCatalog[provider] = normalizeCatalogModels(models);
+  renderProviderModelCatalog(provider);
+  renderModelRouteList();
+  await persistProviderModelCatalog();
+}
+
+async function deleteProviderCatalogModel(provider, modelId) {
+  if ($('model-route-list')) modelRoutes = readModelRoutesFromUi();
+  providerModelCatalog[provider] = normalizeCatalogModels(providerModelCatalog[provider])
+    .filter(model => model.id !== modelId);
+  renderProviderModelCatalog(provider);
+  renderModelRouteList();
+  await persistProviderModelCatalog();
+}
+
+function providerButtonIds(provider) {
+  return provider === 'gemini'
+    ? ['test-gemini', 'fetch-gemini-models']
+    : ['test-deepseek', 'fetch-deepseek-models'];
+}
+
+function setProviderBusy(provider, busy) {
+  for (const id of providerButtonIds(provider)) {
+    const button = $(id);
+    if (button) button.disabled = busy;
+  }
+}
+
+function trimTrailingSlash(value) {
+  return String(value || '').trim().replace(/\/+$/, '');
+}
+
+function deepseekPreviewUrl() {
+  const base = trimTrailingSlash($('deepseekBaseUrl')?.value) || DEFAULTS.deepseekConfig.baseUrl;
+  if (/\/chat\/completions$/i.test(base)) return base;
+  return `${base}/chat/completions`;
+}
+
+function geminiPreviewUrl() {
+  const base = trimTrailingSlash($('geminiBaseUrl')?.value) || DEFAULTS.geminiConfig.baseUrl;
+  return `${base}/models`;
+}
+
+function updateApiUrlPreviews() {
+  if ($('deepseek-url-preview')) $('deepseek-url-preview').textContent = `预览：${deepseekPreviewUrl()}`;
+  if ($('gemini-url-preview')) $('gemini-url-preview').textContent = `预览：${geminiPreviewUrl()}`;
+}
+
+function buildProviderPayload(provider) {
+  const isGemini = provider === 'gemini';
+  return {
+    provider,
+    apiKey: (isGemini ? $('geminiApiKey')?.value : $('apiKey')?.value || '').trim(),
+    baseUrl: (isGemini ? $('geminiBaseUrl')?.value : $('deepseekBaseUrl')?.value || '').trim(),
+    model: isGemini ? getGeminiSelectedModel() : getSelectedModel(),
+  };
 }
 
 async function testProvider(provider) {
   const isGemini = provider === 'gemini';
   const statusEl = $(isGemini ? 'gemini-test-status' : 'deepseek-test-status');
-  const listId = isGemini ? 'gemini-model-list' : 'deepseek-model-list';
-  const button = $(isGemini ? 'test-gemini' : 'test-deepseek');
-  const payload = {
-    provider,
-    apiKey: (isGemini ? $('geminiApiKey')?.value : $('apiKey')?.value || '').trim(),
-    baseUrl: (isGemini ? $('geminiBaseUrl')?.value : $('deepseekBaseUrl')?.value || '').trim(),
-  };
-  if (statusEl) statusEl.textContent = '测试中…';
-  if (button) button.disabled = true;
+  const payload = buildProviderPayload(provider);
+  if (statusEl) statusEl.textContent = '检测中…';
+  setProviderBusy(provider, true);
   try {
     const response = await browser.runtime.sendMessage({ type: 'TEST_MODEL_PROVIDER', payload });
     if (!response?.ok) throw new Error(response?.error || '测试失败');
-    renderProviderModelList(listId, response.models || []);
-    if (statusEl) statusEl.textContent = `已获取 ${response.models?.length || 0} 个模型`;
+    if (statusEl) statusEl.textContent = '连接正常';
   } catch (err) {
-    renderProviderModelList(listId, []);
     if (statusEl) statusEl.textContent = err?.message || String(err);
   } finally {
-    if (button) button.disabled = false;
+    setProviderBusy(provider, false);
+  }
+}
+
+async function fetchProviderModels(provider) {
+  const isGemini = provider === 'gemini';
+  const statusEl = $(isGemini ? 'gemini-test-status' : 'deepseek-test-status');
+  const payload = buildProviderPayload(provider);
+  if (statusEl) statusEl.textContent = '获取中…';
+  setProviderBusy(provider, true);
+  try {
+    const response = await browser.runtime.sendMessage({ type: 'FETCH_PROVIDER_MODELS', payload });
+    if (!response?.ok) throw new Error(response?.error || '获取失败');
+    await setProviderCatalogModels(provider, response.models || []);
+    if (statusEl) statusEl.textContent = `已获取 ${response.models?.length || 0} 个模型`;
+  } catch (err) {
+    if (statusEl) statusEl.textContent = err?.message || String(err);
+  } finally {
+    setProviderBusy(provider, false);
   }
 }
 
 initSortableChoiceList('selection-language-list');
 $('test-deepseek')?.addEventListener('click', () => testProvider('deepseek'));
 $('test-gemini')?.addEventListener('click', () => testProvider('gemini'));
+$('fetch-deepseek-models')?.addEventListener('click', () => fetchProviderModels('deepseek'));
+$('fetch-gemini-models')?.addEventListener('click', () => fetchProviderModels('gemini'));
+$('deepseekBaseUrl')?.addEventListener('input', updateApiUrlPreviews);
+$('geminiBaseUrl')?.addEventListener('input', updateApiUrlPreviews);
+for (const [listId, provider] of [['deepseek-model-list', 'deepseek'], ['gemini-model-list', 'gemini']]) {
+  $(listId)?.addEventListener('click', async (event) => {
+    const button = event.target.closest('.provider-model-delete');
+    if (!button) return;
+    const row = button.closest('[data-model-id]');
+    const modelId = row?.dataset.modelId;
+    if (!modelId) return;
+    await deleteProviderCatalogModel(provider, modelId);
+  });
+}
 
-// 顯示/隱藏 DeepSeek API Key 切換（v0.63）— 讓使用者能確認貼上去的 key 沒有貼錯
-$('toggle-api-key').addEventListener('click', () => {
-  const input = $('apiKey');
-  const btn = $('toggle-api-key');
+function togglePasswordField(inputId, buttonId, label) {
+  const input = $(inputId);
+  const btn = $(buttonId);
+  if (!input || !btn) return;
   if (input.type === 'password') {
     input.type = 'text';
     btn.textContent = '隐藏';
-    btn.setAttribute('aria-label', '隐藏 API Key');
+    btn.setAttribute('aria-label', `隐藏 ${label}`);
   } else {
     input.type = 'password';
     btn.textContent = '显示';
-    btn.setAttribute('aria-label', '显示 API Key');
+    btn.setAttribute('aria-label', `显示 ${label}`);
   }
+}
+
+// 顯示/隱藏 DeepSeek API Key 切換（v0.63）— 讓使用者能確認貼上去的 key 沒有貼錯
+$('toggle-api-key').addEventListener('click', () => {
+  togglePasswordField('apiKey', 'toggle-api-key', 'DeepSeek API Key');
+});
+$('toggle-gemini-api-key')?.addEventListener('click', () => {
+  togglePasswordField('geminiApiKey', 'toggle-gemini-api-key', 'Gemini API Key');
 });
 
 // Tier 或 Model 變更 → 自動更新 RPM/TPM/RPD 顯示
@@ -1391,8 +2167,30 @@ $('toastOpacity').addEventListener('input', () => {
   $('toastOpacityLabel').textContent = $('toastOpacity').value;
 });
 $('toastPosition').addEventListener('change', markDirty);
-$('primaryModelChoice')?.addEventListener('change', syncModelChoiceToEditors);
-$('backupModelChoice')?.addEventListener('change', markDirty);
+$('add-model-route')?.addEventListener('click', addModelRoute);
+$('model-route-list')?.addEventListener('change', (event) => {
+  if (event.target.matches('.model-route-engine')) {
+    const row = event.target.closest('.model-route-row');
+    const modelSelect = row?.querySelector('.model-route-model-select');
+    const engine = normalizeModelProvider(event.target.value);
+    if (modelSelect) modelSelect.value = getProviderModelOptions(engine)[0] || PROVIDER_DEFAULT_MODELS[engine][0] || '';
+    syncModelRoutesFromUi({ rerender: true });
+    markDirty();
+    return;
+  }
+  if (event.target.matches('.model-route-model-select, input[name="modelRoutePrimary"]')) {
+    syncModelRoutesFromUi({ rerender: event.target.matches('input[name="modelRoutePrimary"]') });
+    markDirty();
+  }
+});
+$('model-route-list')?.addEventListener('click', (event) => {
+  const button = event.target.closest('.model-route-delete');
+  if (!button || button.disabled) return;
+  const role = button.dataset.role;
+  modelRoutes = cloneModelRoutes(modelRoutes.filter(route => route.role !== role));
+  renderModelRouteList();
+  markDirty();
+});
 $('nativeLanguage')?.addEventListener('change', markDirty);
 
 $('reset-defaults').addEventListener('click', async () => {
@@ -1766,16 +2564,7 @@ $('fixed-domain-tbody').addEventListener('focusout', () => {
 // ─── Tab 切換 ────────────────────────────────────────────
 document.querySelectorAll('.tab-btn').forEach(btn => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
-    btn.classList.add('active');
-    const panel = $('tab-' + btn.dataset.tab);
-    if (panel) panel.classList.add('active');
-    // 切到用量頁時載入資料
-    if (btn.dataset.tab === 'usage') loadUsageData();
-    // 切到 Log 頁時開始 polling
-    if (btn.dataset.tab === 'log') startLogPolling();
-    else stopLogPolling();
+    activateTab(btn.dataset.tab);
   });
 });
 

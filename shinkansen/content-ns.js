@@ -41,8 +41,8 @@ if (window.__shinkansen_loaded) {
   // （例如從 v1.4.11 升級但使用者還未開過設定頁 / onInstalled 沒觸發）。
   // 內容必須與 lib/storage.js DEFAULT_SETTINGS.translatePresets 保持一致。
   SK.DEFAULT_PRESETS = [
-    { slot: 1, engine: 'deepseek', model: 'deepseek-v4-pro', label: 'V4 Pro' },
-    { slot: 2, engine: 'deepseek', model: 'deepseek-v4-flash', label: 'V4 Flash' },
+    { slot: 1, role: 'backup1', label: '备用 1' },
+    { slot: 2, role: 'primary', label: '主模型' },
     { slot: 3, engine: 'google', model: null, label: 'Google MT' },
   ];
 

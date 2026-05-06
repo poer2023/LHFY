@@ -1,9 +1,8 @@
 // model-pricing.js — 模型计价表（每 1M tokens）
 // Gemini 来源：https://ai.google.dev/gemini-api/docs/pricing
-// DeepSeek 中国 API 来源：https://api-docs.deepseek.com/zh-cn/quick_start/pricing/
+// DeepSeek API 来源：https://api-docs.deepseek.com/quick_start/pricing
 //
-// 背景页和历史用量字段仍沿用 USD 命名；DeepSeek 中国官网按人民币计价，
-// 这里会按当前 USD→CNY 汇率转成内部 USD 等值，界面默认再显示为人民币。
+// 背景页和历史用量字段沿用 USD 命名；界面可按用户选择的币种显示。
 //
 // v1.4.12：preset 快速鍵按 modelOverride 觸發翻譯時，由 background.js handleTranslate
 // 依當下 model 查此表覆蓋 settings.pricing，讓 toast 顯示的費用與 usage log 跟 model 走。
@@ -11,8 +10,9 @@
 import { DEFAULT_USD_CNY_RATE, normalizeUsdCnyRate } from './format.js';
 
 export const MODEL_PRICE_SOURCES = {
-  'deepseek-v4-flash':             { currency: 'CNY', inputPerMTok: 1, cachedInputPerMTok: 0.2, outputPerMTok: 2 },
-  'deepseek-v4-pro':               { currency: 'CNY', inputPerMTok: 12, cachedInputPerMTok: 1, outputPerMTok: 24 },
+  'deepseek-v4-flash':             { currency: 'USD', inputPerMTok: 0.14, cachedInputPerMTok: 0.0028, outputPerMTok: 0.28 },
+  // DeepSeek official limited-time 75% off price, valid until 2026-05-05 15:59 UTC.
+  'deepseek-v4-pro':               { currency: 'USD', inputPerMTok: 0.435, cachedInputPerMTok: 0.003625, outputPerMTok: 0.87 },
   'gemini-3.1-flash-lite-preview': { currency: 'USD', inputPerMTok: 0.10, outputPerMTok: 0.30 },
   'gemini-3-flash-preview':        { currency: 'USD', inputPerMTok: 0.50, outputPerMTok: 3.00 },
   'gemini-3.1-pro-preview':        { currency: 'USD', inputPerMTok: 2.00, outputPerMTok: 12.00 },

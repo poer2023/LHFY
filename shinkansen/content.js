@@ -8,6 +8,52 @@
 
   const STATE = SK.STATE;
 
+  function getVisibleArticles() {
+    return Array.from(document.querySelectorAll('article'))
+      .filter(el => !SK.isVisible || SK.isVisible(el));
+  }
+
+  function isFeedLikePage() {
+    const visibleArticles = getVisibleArticles();
+    if (visibleArticles.length > 1) return true;
+    if (document.querySelector('[role="feed"]')) return true;
+    const host = location.hostname;
+    if ((host === 'x.com' || host.endsWith('.x.com') || host === 'twitter.com' || host.endsWith('.twitter.com'))
+      && document.querySelector('[data-testid="primaryColumn"]')) {
+      return true;
+    }
+    return false;
+  }
+
+  function getPageLanguageSampleRoot() {
+    const visibleArticles = getVisibleArticles();
+    if (visibleArticles.length === 1) return visibleArticles[0];
+    return document.querySelector('main') ||
+      document.querySelector('[role="main"]') ||
+      document.body;
+  }
+
+  function shouldSkipSimplifiedChinesePage(settings) {
+    const enabled = (settings.skipSimplifiedChinesePage ?? settings.skipTraditionalChinesePage) !== false;
+    if (!enabled) return false;
+
+    if (isFeedLikePage()) {
+      SK.sendLog('info', 'translate', 'skip simplified-page precheck on feed-like page', {
+        url: location.href,
+        articles: getVisibleArticles().length,
+      });
+      return false;
+    }
+
+    const contentRoot = getPageLanguageSampleRoot();
+    const pageSample = ((contentRoot?.innerText || contentRoot?.textContent || '')).slice(0, 2000);
+    if (pageSample.length > 20 && SK.isSimplifiedChinese(pageSample)) {
+      SK.showToast('error', '此页面已是简体中文，不需翻译', { autoHideMs: 3000 });
+      return true;
+    }
+    return false;
+  }
+
   // ─── v0.88: Debug Bridge ──────────────────────────────
   window.addEventListener('shinkansen-debug-request', (e) => {
     const { action, afterSeq } = (e.detail || {});
@@ -361,22 +407,7 @@
       settings = await browser.storage.sync.get(null);
     } catch (_) { /* 讀取失敗用 default */ }
 
-    // 頁面層級簡中偵測
-    {
-      const skipCheck = (settings.skipSimplifiedChinesePage ?? settings.skipTraditionalChinesePage) === false;
-      if (!skipCheck) {
-        const contentRoot =
-          document.querySelector('article') ||
-          document.querySelector('main') ||
-          document.querySelector('[role="main"]') ||
-          document.body;
-        const pageSample = (contentRoot.innerText || '').slice(0, 2000);
-        if (pageSample.length > 20 && SK.isSimplifiedChinese(pageSample)) {
-          SK.showToast('error', '此页面已是简体中文，不需翻译', { autoHideMs: 3000 });
-          return;
-        }
-      }
-    }
+    if (shouldSkipSimplifiedChinesePage(settings)) return;
 
     STATE.translating = true;
     STATE.abortController = new AbortController();
@@ -407,7 +438,7 @@
     const total = units.length;
 
     // ─── 術語表前置流程 ────────────────────────────
-    let glossaryEnabled = true;
+    let glossaryEnabled = false;
     let skipThreshold = SK.GLOSSARY_SKIP_THRESHOLD_DEFAULT;
     let blockingThreshold = SK.GLOSSARY_BLOCKING_THRESHOLD_DEFAULT;
     let glossaryTimeout = SK.GLOSSARY_TIMEOUT_DEFAULT;
@@ -776,21 +807,7 @@
     // 簡中偵測（與 LLM 路徑相同邏輯）
     let settings = {};
     try { settings = await browser.storage.sync.get(null); } catch (_) {}
-    {
-      const skipCheck = (settings.skipSimplifiedChinesePage ?? settings.skipTraditionalChinesePage) === false;
-      if (!skipCheck) {
-        const contentRoot =
-          document.querySelector('article') ||
-          document.querySelector('main') ||
-          document.querySelector('[role="main"]') ||
-          document.body;
-        const pageSample = (contentRoot.innerText || '').slice(0, 2000);
-        if (pageSample.length > 20 && SK.isSimplifiedChinese(pageSample)) {
-          SK.showToast('error', '此页面已是简体中文，不需翻译', { autoHideMs: 3000 });
-          return;
-        }
-      }
-    }
+    if (shouldSkipSimplifiedChinesePage(settings)) return;
 
     STATE.translating = true;
     STATE.abortController = new AbortController();
@@ -932,16 +949,33 @@
     // 閒置：讀 preset 定義。若 storage 還沒寫入（例如從 v1.4.11 升級第一次按快捷鍵）
     // 就 fallback 到 SK.DEFAULT_PRESETS，避免「按鍵無反應」。
     let presets = SK.DEFAULT_PRESETS;
+    let modelRouting = null;
     try {
-      const { translatePresets } = await browser.storage.sync.get('translatePresets');
+      const { translatePresets, modelRouting: savedModelRouting } = await browser.storage.sync.get(['translatePresets', 'modelRouting']);
       if (Array.isArray(translatePresets) && translatePresets.length > 0) {
         presets = translatePresets;
       }
+      modelRouting = savedModelRouting || null;
     } catch { /* 讀取失敗沿用 DEFAULT_PRESETS */ }
     const preset = presets.find(p => p.slot === slot);
     if (!preset) {
       SK.sendLog('warn', 'translate', 'preset not found for slot', { slot });
       return;
+    }
+    if (preset.role) {
+      const normalizedRole = preset.role === 'backup' ? 'backup1' : preset.role;
+      const route = (Array.isArray(modelRouting?.routes) ? modelRouting.routes : [])
+        .find(item => item.role === normalizedRole)
+        || (normalizedRole === 'primary' ? modelRouting?.primary : modelRouting?.backup);
+      if (route?.engine && route?.model) {
+        SK.translatePage({
+          engine: route.engine || 'deepseek',
+          modelOverride: route.model || null,
+          slot,
+          label: preset.label || (normalizedRole === 'primary' ? '主模型' : '备用模型'),
+        });
+        return;
+      }
     }
     if (preset.engine === 'google') {
       SK.translatePageGoogle({ slot, label: preset.label || null });

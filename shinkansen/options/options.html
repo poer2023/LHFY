@@ -7,7 +7,7 @@
 </head>
 <body>
   <!-- v0.94: 保存状态提示条（fixed 在页面顶端） -->
-  <div id="save-bar" class="save-bar" hidden></div>
+  <div id="save-bar" class="save-bar" role="status" aria-live="polite" hidden></div>
 
   <div class="container">
     <h1 class="brand-block">
@@ -16,41 +16,86 @@
 
     <!-- v0.86: Tab 切换列（v1.0.28: 设置拆为常规设置 + Gemini；v1.0.29: 新增术语表） -->
     <nav class="tab-bar">
-      <button class="tab-btn active" data-tab="settings">常规设置</button>
-      <button class="tab-btn" data-tab="gemini">模型</button>
-      <button class="tab-btn" data-tab="shortcuts">快捷键</button>
-      <button class="tab-btn" data-tab="selection">划词翻译</button>
-      <button class="tab-btn" data-tab="glossary">术语表</button>
-      <button class="tab-btn" data-tab="youtube">YouTube 字幕</button>
-      <button class="tab-btn" data-tab="usage">用量记录</button>
-      <button class="tab-btn" data-tab="log">Debug</button>
+      <button class="tab-btn active" data-tab="settings">
+        <span class="tab-label">
+          <span class="tab-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 15.5A3.5 3.5 0 1 0 12 8a3.5 3.5 0 0 0 0 7.5Z"></path><path d="M19.4 15a1.8 1.8 0 0 0 .36 1.98l.05.05a2.1 2.1 0 1 1-2.97 2.97l-.05-.05a1.8 1.8 0 0 0-1.98-.36 1.8 1.8 0 0 0-1.09 1.65V21a2.1 2.1 0 1 1-4.2 0v-.08a1.8 1.8 0 0 0-1.18-1.65 1.8 1.8 0 0 0-1.98.36l-.05.05a2.1 2.1 0 1 1-2.97-2.97l.05-.05a1.8 1.8 0 0 0 .36-1.98 1.8 1.8 0 0 0-1.65-1.09H3a2.1 2.1 0 1 1 0-4.2h.08a1.8 1.8 0 0 0 1.65-1.18 1.8 1.8 0 0 0-.36-1.98l-.05-.05A2.1 2.1 0 1 1 7.3 3.2l.05.05a1.8 1.8 0 0 0 1.98.36H9.4A1.8 1.8 0 0 0 10.5 2V2a2.1 2.1 0 1 1 4.2 0v.08a1.8 1.8 0 0 0 1.09 1.65 1.8 1.8 0 0 0 1.98-.36l.05-.05a2.1 2.1 0 1 1 2.97 2.97l-.05.05a1.8 1.8 0 0 0-.36 1.98v.08A1.8 1.8 0 0 0 22 10.5h0a2.1 2.1 0 1 1 0 4.2h-.08A1.8 1.8 0 0 0 19.4 15Z"></path></svg>
+          </span>
+          <span>常规设置</span>
+        </span>
+      </button>
+      <button class="tab-btn" data-tab="gemini">
+        <span class="tab-label">
+          <span class="tab-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="m21 16-9 5-9-5"></path><path d="m21 12-9 5-9-5"></path><path d="M12 3 3 8l9 5 9-5-9-5Z"></path></svg>
+          </span>
+          <span>模型</span>
+        </span>
+      </button>
+      <button class="tab-btn" data-tab="shortcuts">
+        <span class="tab-label">
+          <span class="tab-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M7 9h.01"></path><path d="M11 9h.01"></path><path d="M15 9h.01"></path><path d="M19 9h.01"></path><path d="M7 13h.01"></path><path d="M11 13h6"></path></svg>
+          </span>
+          <span>快捷键</span>
+        </span>
+      </button>
+      <button class="tab-btn" data-tab="selection">
+        <span class="tab-label">
+          <span class="tab-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M4 19V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14"></path><path d="M8 15h8"></path><path d="M9 11l3-6 3 6"></path><path d="M10 9h4"></path></svg>
+          </span>
+          <span>划词翻译</span>
+        </span>
+      </button>
+      <button class="tab-btn" data-tab="glossary">
+        <span class="tab-label">
+          <span class="tab-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"></path><path d="M8 7h8"></path><path d="M8 11h6"></path></svg>
+          </span>
+          <span>术语表</span>
+        </span>
+      </button>
+      <button class="tab-btn" data-tab="youtube">
+        <span class="tab-label">
+          <span class="tab-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"></rect><path d="m10 9 5 3-5 3V9Z"></path></svg>
+          </span>
+          <span>YouTube 字幕</span>
+        </span>
+      </button>
+      <button class="tab-btn" data-tab="usage">
+        <span class="tab-label">
+          <span class="tab-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M4 20V10"></path><path d="M10 20V4"></path><path d="M16 20v-7"></path><path d="M22 20H2"></path></svg>
+          </span>
+          <span>用量记录</span>
+        </span>
+      </button>
+      <button class="tab-btn" data-tab="log">
+        <span class="tab-label">
+          <span class="tab-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="m16 18 6-6-6-6"></path><path d="m8 6-6 6 6 6"></path><path d="m14 4-4 16"></path></svg>
+          </span>
+          <span>Debug</span>
+        </span>
+      </button>
     </nav>
 
     <!-- ═══ 常规设置分页 ═══ -->
     <div id="tab-settings" class="tab-panel active" data-title="常规设置">
 
-    <section class="form-grid three">
-      <h2>基础</h2>
-      <label>
-        主模型
-        <select id="primaryModelChoice">
-          <option value="deepseek:deepseek-v4-flash">DeepSeek V4 Flash</option>
-          <option value="deepseek:deepseek-v4-pro">DeepSeek V4 Pro</option>
-          <option value="gemini:gemini-3-flash-preview">Gemini 3 Flash</option>
-          <option value="gemini:gemini-3.1-flash-lite-preview">Gemini 3.1 Flash Lite</option>
-          <option value="gemini:gemini-3.1-pro-preview">Gemini 3.1 Pro</option>
-        </select>
-      </label>
-      <label>
-        备用模型
-        <select id="backupModelChoice">
-          <option value="gemini:gemini-3-flash-preview">Gemini 3 Flash</option>
-          <option value="deepseek:deepseek-v4-flash">DeepSeek V4 Flash</option>
-          <option value="deepseek:deepseek-v4-pro">DeepSeek V4 Pro</option>
-          <option value="gemini:gemini-3.1-flash-lite-preview">Gemini 3.1 Flash Lite</option>
-          <option value="gemini:gemini-3.1-pro-preview">Gemini 3.1 Pro</option>
-        </select>
-      </label>
+    <section class="home-module model-routing-section">
+      <div class="home-module-heading">
+        <h2>模型配置</h2>
+        <button type="button" id="add-model-route" class="secondary">＋ 添加备用模型</button>
+      </div>
+      <div class="model-route-list" id="model-route-list"></div>
+      <input type="hidden" id="primaryEngine" value="deepseek">
+    </section>
+
+    <section class="form-grid one home-module">
+      <h2>语言偏好</h2>
       <label>
         母语
         <select id="nativeLanguage">
@@ -63,28 +108,22 @@
           <option value="es">西班牙文</option>
         </select>
       </label>
-      <input type="hidden" id="primaryEngine" value="deepseek">
     </section>
 
-    <section hidden>
-      <h2>域名规则</h2>
-      <label>
-        自动翻译网站（每行一个域名，进入时自动翻译）
-        <textarea id="whitelist" rows="4" placeholder="en.wikipedia.org&#10;medium.com"></textarea>
-      </label>
-    </section>
-
-    <section hidden>
-      <h2>语言检测</h2>
+    <section class="form-grid two home-module">
+      <h2>翻译行为</h2>
       <label class="switch">
         <input type="checkbox" id="skipSimplifiedChinesePage" checked>
         <span>跳过简体中文网页</span>
       </label>
-      <small class="muted">开启时，若整页文字以简体中文为主，按翻译会直接跳过。关闭后仍会逐段跳过简体中文段落，只翻译外语内容。Gmail 等界面为简体中文但正文多为英文的网站，建议关闭此选项</small>
+      <label class="toggle">
+        <input type="checkbox" id="toastAutoHide" checked>
+        翻译完成后自动关闭通知
+      </label>
     </section>
 
-    <section hidden>
-      <h2>翻译进度通知</h2>
+    <section class="form-grid two home-module">
+      <h2>通知显示</h2>
       <label>
         显示位置
         <select id="toastPosition">
@@ -97,23 +136,34 @@
       <label>
         通知透明度 <span id="toastOpacityLabel">70</span>%
         <input type="range" id="toastOpacity" min="10" max="100" step="10" value="70">
-        <small class="muted">如果觉得太抢眼，可以往左拉降低不透明度，让通知变淡一点</small>
-      </label>
-      <label class="toggle">
-        <input type="checkbox" id="toastAutoHide" checked>
-        翻译完成后自动关闭通知
-        <small class="muted">开启时翻译完成的通知会在 5 秒后自动消失；关闭时需手动点击关闭</small>
       </label>
     </section>
 
-    <section hidden>
-      <h2>数据</h2>
+    <section class="home-module">
+      <h2>数据管理</h2>
       <div class="btn-row">
         <button id="export-settings" class="secondary">导出设置</button>
         <button id="import-file" class="secondary">导入设置</button>
         <button id="reset-defaults" class="secondary">恢复默认设置</button>
         <input type="file" id="import-input" accept="application/json" hidden>
       </div>
+    </section>
+
+    <section hidden>
+      <h2>域名规则</h2>
+      <label>
+        自动翻译网站（每行一个域名，进入时自动翻译）
+        <textarea id="whitelist" rows="4" placeholder="en.wikipedia.org&#10;medium.com"></textarea>
+      </label>
+    </section>
+
+    <section hidden>
+      <h2>语言检测</h2>
+      <small class="muted">开启时，若整页文字以简体中文为主，按翻译会直接跳过。关闭后仍会逐段跳过简体中文段落，只翻译外语内容。Gmail 等界面为简体中文但正文多为英文的网站，建议关闭此选项</small>
+    </section>
+
+    <section hidden>
+      <h2>翻译进度通知</h2>
     </section>
 
     <div class="actions">
@@ -130,11 +180,14 @@
       <h2>网页翻译快捷键</h2>
       <input type="hidden" id="preset-label-2" value="快捷翻译">
       <div class="settings-inline-row shortcut-settings-row">
-        <div class="section-toolbar shortcut-key-controls">
-          <button type="button" id="open-shortcuts" class="secondary">修改键位</button>
-          <span class="preset-key inline-key" id="preset-key-2">—</span>
+        <div class="shortcut-field shortcut-key-field">
+          <div class="shortcut-field-label">键位</div>
+          <div class="section-toolbar shortcut-key-controls">
+            <button type="button" id="open-shortcuts" class="secondary">修改键位</button>
+            <span class="preset-key inline-key" id="preset-key-2">—</span>
+          </div>
         </div>
-        <label>
+        <label class="shortcut-select-field shortcut-select-engine">
           翻译引擎
           <select id="preset-engine-2">
             <option value="deepseek">DeepSeek</option>
@@ -142,7 +195,7 @@
             <option value="google">Google Translate</option>
           </select>
         </label>
-        <label class="preset-model-label" id="preset-model-row-2">
+        <label class="preset-model-label shortcut-select-field shortcut-select-model" id="preset-model-row-2">
           模型
           <select id="preset-model-2">
             <option value="deepseek-v4-flash">deepseek-v4-flash</option>
@@ -192,11 +245,14 @@
     <section>
       <h2>快捷翻译窗口</h2>
       <div class="settings-inline-row quick-translate-shortcut-row">
-        <div class="section-toolbar shortcut-key-controls">
-          <button type="button" id="open-quick-shortcuts" class="secondary">修改键位</button>
-          <span class="preset-key inline-key" id="quick-translate-key">—</span>
+        <div class="shortcut-field shortcut-key-field">
+          <div class="shortcut-field-label">键位</div>
+          <div class="section-toolbar shortcut-key-controls">
+            <button type="button" id="open-quick-shortcuts" class="secondary">修改键位</button>
+            <span class="preset-key inline-key" id="quick-translate-key">—</span>
+          </div>
         </div>
-        <label>
+        <label class="shortcut-select-field shortcut-select-language">
           默认目标语言
           <select id="quickTranslateTarget">
             <option value="en">英文（默认）</option>
@@ -214,11 +270,14 @@
     <section>
       <h2>输入框快捷翻译</h2>
       <div class="settings-inline-row input-translate-row">
-        <label class="switch settings-switch-cell">
-          <input type="checkbox" id="inputTranslateEnabled">
-          <span>连按三下空格翻译输入框内容</span>
-        </label>
-        <label>
+        <div class="shortcut-field shortcut-switch-field">
+          <div class="shortcut-field-label">触发方式</div>
+          <label class="switch settings-switch-cell">
+            <input type="checkbox" id="inputTranslateEnabled">
+            <span>连按三下空格翻译输入框内容</span>
+          </label>
+        </div>
+        <label class="shortcut-select-field shortcut-select-language">
           目标语言
           <select id="inputTranslateTarget">
             <option value="en">英文</option>
@@ -266,14 +325,7 @@
 
     <section class="form-grid two">
       <h2>使用模型</h2>
-      <label class="switch">
-        <input type="checkbox" id="selectionModelPrimary" name="selectionModelRole" value="primary">
-        <span>主模型</span>
-      </label>
-      <label class="switch">
-        <input type="checkbox" id="selectionModelBackup" name="selectionModelRole" value="backup">
-        <span>备用模型</span>
-      </label>
+      <div class="model-role-choice-list" id="selection-model-role-list"></div>
     </section>
 
     <div class="actions">
@@ -286,41 +338,98 @@
     <!-- ═══ 模型分页（主路径 DeepSeek，Gemini 保留备用） ═══ -->
     <div id="tab-gemini" class="tab-panel" data-title="模型">
 
-    <section class="form-grid provider-row">
-      <h2>DeepSeek 连接</h2>
-      <label>
-        API Key
-        <div class="api-key-row">
-          <input type="password" id="apiKey" placeholder="粘贴您的 DeepSeek API Key">
-          <button type="button" id="toggle-api-key" class="ghost-btn" aria-label="显示 DeepSeek API Key">显示</button>
-        </div>
-      </label>
-      <label>
-        API URL
-        <input type="text" id="deepseekBaseUrl" placeholder="https://api.deepseek.com">
-      </label>
-      <div class="section-toolbar provider-actions">
-        <button type="button" id="test-deepseek" class="secondary">测试连接并获取模型</button>
-        <span id="deepseek-test-status" class="muted"></span>
+    <section class="model-provider-block" data-provider="deepseek">
+      <div class="model-provider-heading">
+        <h2>DeepSeek</h2>
+        <span class="model-provider-tag">默认</span>
+        <span class="model-provider-subtitle">主翻译引擎</span>
       </div>
-      <div class="model-list-result" id="deepseek-model-list" hidden></div>
+
+      <div class="model-setting-item">
+        <div class="model-setting-header">
+          <h3>API 密钥</h3>
+        </div>
+        <div class="setting-input-combo">
+          <input type="password" id="apiKey" aria-label="DeepSeek API 密钥" placeholder="粘贴您的 DeepSeek API Key">
+          <button type="button" id="toggle-api-key" class="input-icon-btn" aria-label="显示 DeepSeek API Key">显示</button>
+          <button type="button" id="test-deepseek" class="combo-action">检测</button>
+        </div>
+        <div class="model-setting-help">
+          <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">获取密钥</a>
+          <span id="deepseek-test-status"></span>
+        </div>
+      </div>
+
+      <div class="model-setting-item">
+        <div class="model-setting-header">
+          <h3>API 地址</h3>
+        </div>
+        <input type="text" id="deepseekBaseUrl" aria-label="DeepSeek API 地址" placeholder="https://api.deepseek.com">
+        <div class="model-setting-help">
+          <span id="deepseek-url-preview">预览：https://api.deepseek.com/chat/completions</span>
+        </div>
+      </div>
+
+      <div class="model-setting-item">
+        <div class="model-setting-header with-action">
+          <div class="model-setting-title-row">
+            <h3>模型</h3>
+            <span class="model-count-badge">0</span>
+          </div>
+          <button type="button" id="fetch-deepseek-models" class="model-fetch-button">
+            <span aria-hidden="true">↻</span>
+            获取模型列表
+          </button>
+        </div>
+        <div class="model-list-result provider-model-card" id="deepseek-model-list" data-provider-label="deepseek"></div>
+      </div>
     </section>
 
-    <section class="form-grid provider-row">
-      <h2>Gemini 连接</h2>
-      <label>
-        API Key
-        <input type="password" id="geminiApiKey" placeholder="粘贴您的 Gemini API Key，可选">
-      </label>
-      <label>
-        API URL
-        <input type="text" id="geminiBaseUrl" placeholder="https://generativelanguage.googleapis.com/v1beta">
-      </label>
-      <div class="section-toolbar provider-actions">
-        <button type="button" id="test-gemini" class="secondary">测试连接并获取模型</button>
-        <span id="gemini-test-status" class="muted"></span>
+    <section class="model-provider-block" data-provider="gemini">
+      <div class="model-provider-heading">
+        <h2>Gemini</h2>
+        <span class="model-provider-tag">备用</span>
+        <span class="model-provider-subtitle">备用模型服务</span>
       </div>
-      <div class="model-list-result" id="gemini-model-list" hidden></div>
+
+      <div class="model-setting-item">
+        <div class="model-setting-header">
+          <h3>API 密钥</h3>
+        </div>
+        <div class="setting-input-combo">
+          <input type="password" id="geminiApiKey" aria-label="Gemini API 密钥" placeholder="粘贴您的 Gemini API Key，可选">
+          <button type="button" id="toggle-gemini-api-key" class="input-icon-btn" aria-label="显示 Gemini API Key">显示</button>
+          <button type="button" id="test-gemini" class="combo-action">检测</button>
+        </div>
+        <div class="model-setting-help">
+          <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">获取密钥</a>
+          <span id="gemini-test-status"></span>
+        </div>
+      </div>
+
+      <div class="model-setting-item">
+        <div class="model-setting-header">
+          <h3>API 地址</h3>
+        </div>
+        <input type="text" id="geminiBaseUrl" aria-label="Gemini API 地址" placeholder="https://generativelanguage.googleapis.com/v1beta">
+        <div class="model-setting-help">
+          <span id="gemini-url-preview">预览：https://generativelanguage.googleapis.com/v1beta/models</span>
+        </div>
+      </div>
+
+      <div class="model-setting-item">
+        <div class="model-setting-header with-action">
+          <div class="model-setting-title-row">
+            <h3>模型</h3>
+            <span class="model-count-badge">0</span>
+          </div>
+          <button type="button" id="fetch-gemini-models" class="model-fetch-button">
+            <span aria-hidden="true">↻</span>
+            获取模型列表
+          </button>
+        </div>
+        <div class="model-list-result provider-model-card" id="gemini-model-list" data-provider-label="gemini"></div>
+      </div>
     </section>
 
     <section hidden>
@@ -328,8 +437,8 @@
       <label>
         模型
         <select id="model">
-          <option value="deepseek-v4-flash">deepseek-v4-flash（¥1.00 / ¥0.200 cache / ¥2.00）— 默认，普通网页翻译优先使用</option>
-          <option value="deepseek-v4-pro">deepseek-v4-pro（¥12.00 / ¥1.00 cache / ¥24.00）— 更强，适合长文或难译内容</option>
+          <option value="deepseek-v4-flash">deepseek-v4-flash（¥0.956 / ¥0.019 cache / ¥1.91）— 默认，普通网页翻译优先使用</option>
+          <option value="deepseek-v4-pro">deepseek-v4-pro（¥2.97 / ¥0.025 cache / ¥5.94）— 更强，适合长文或难译内容</option>
           <option value="__custom__">自行输入模型 ID…</option>
         </select>
         <div id="custom-model-row" class="custom-model-row" hidden>
@@ -379,7 +488,7 @@
 
     <section hidden>
       <h2 id="pricing-title">模型计价（按人民币显示）</h2>
-      <p class="muted" id="pricing-description">用于计算翻译成本。当前按人民币显示；DeepSeek 参考价使用中国官网人民币标价，Gemini 参考价按汇率折算显示。切换模型时会自动带入参考价，你也可以手动修改。请至 <a href="https://api-docs.deepseek.com/zh-cn/quick_start/pricing/" target="_blank" rel="noopener">DeepSeek 官方定价页</a> 查询最新费率</p>
+      <p class="muted" id="pricing-description">用于计算翻译成本。当前按人民币显示；DeepSeek 与 Gemini 参考价按官方美元价和汇率折算显示。切换模型时会自动带入参考价，你也可以手动修改。请至 <a href="https://api-docs.deepseek.com/quick_start/pricing/" target="_blank" rel="noopener">DeepSeek 官方定价页</a> 查询最新费率</p>
       <label>
         <span id="inputPerMTokLabel">Input cache miss 单价（CNY / 1M tokens）</span>
         <input type="number" id="inputPerMTok" step="0.001" min="0" placeholder="1">
@@ -801,8 +910,8 @@
         模型
         <select id="ytModel">
           <option value="">（与文章翻译相同）</option>
-          <option value="deepseek-v4-flash">deepseek-v4-flash（¥1.00 / ¥0.200 cache / ¥2.00）— 推荐</option>
-          <option value="deepseek-v4-pro">deepseek-v4-pro（¥12.00 / ¥1.00 cache / ¥24.00）— 更强</option>
+          <option value="deepseek-v4-flash">deepseek-v4-flash（¥0.956 / ¥0.019 cache / ¥1.91）— 推荐</option>
+          <option value="deepseek-v4-pro">deepseek-v4-pro（¥2.97 / ¥0.025 cache / ¥5.94）— 更强</option>
           <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview（¥0.683 / ¥2.05）— 便宜，字幕质量足够</option>
           <option value="gemini-3-flash-preview">gemini-3-flash-preview（¥3.42 / ¥20.49）— 推荐</option>
           <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview（¥13.66 / ¥81.96）— 不推荐用于普通字幕</option>

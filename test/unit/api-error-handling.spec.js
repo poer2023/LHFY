@@ -103,7 +103,7 @@ test.describe('v0.84 candidates 結構異常防護', () => {
 
     const err = await translateBatch(['Hello'], settings).catch(e => e);
     expect(err).toBeInstanceOf(Error);
-    expect(err.message).toContain('安全過濾器');
+    expect(err.message).toContain('安全过滤器');
   });
 
   test('finishReason=MAX_TOKENS + 無文字 → maxOutputTokens 錯誤', async () => {

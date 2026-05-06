@@ -18,6 +18,10 @@
   const DEFAULT_MODEL_ROUTING = {
     primary: { engine: 'deepseek', model: 'deepseek-v4-flash' },
     backup: { engine: 'gemini', model: 'gemini-3-flash-preview' },
+    routes: [
+      { role: 'primary', engine: 'deepseek', model: 'deepseek-v4-flash' },
+      { role: 'backup1', engine: 'gemini', model: 'gemini-3-flash-preview' },
+    ],
   };
   const DEFAULT_SELECTION_TRANSLATE = {
     enabled: true,
@@ -51,7 +55,10 @@
   }
 
   function normalizeModelRole(role) {
-    return role === 'backup' ? 'backup' : (role === 'primary' ? 'primary' : null);
+    if (role === 'primary') return 'primary';
+    if (role === 'backup') return 'backup1';
+    const value = String(role || '');
+    return /^backup\d+$/.test(value) ? value : null;
   }
 
   function normalizeModelRoute(route, fallback) {
@@ -67,37 +74,69 @@
   }
 
   function normalizeModelRouting(rawRouting = {}) {
+    const rawRoutes = Array.isArray(rawRouting.routes) ? rawRouting.routes : [];
+    const legacyPrimary = normalizeModelRoute(rawRouting.primary, DEFAULT_MODEL_ROUTING.primary);
+    const legacyBackup = normalizeModelRoute(rawRouting.backup, DEFAULT_MODEL_ROUTING.backup);
+    const sourceRoutes = rawRoutes.length > 0
+      ? rawRoutes
+      : [
+          { role: 'primary', ...legacyPrimary },
+          { role: 'backup1', ...legacyBackup },
+        ];
+    const cleaned = sourceRoutes
+      .map((route, index) => ({
+        ...normalizeModelRoute(route, index === 0 ? legacyPrimary : legacyBackup),
+        role: normalizeModelRole(route?.role) || (index === 0 ? 'primary' : 'backup1'),
+      }))
+      .filter(route => route.model);
+    if (cleaned.length === 0) cleaned.push({ role: 'primary', ...legacyPrimary });
+    const primaryIndex = Math.max(0, cleaned.findIndex(route => route.role === 'primary'));
+    const primary = { ...cleaned[primaryIndex], role: 'primary' };
+    const backups = cleaned
+      .filter((_, index) => index !== primaryIndex)
+      .map((route, index) => ({ ...route, role: `backup${index + 1}` }));
+    const routes = [primary, ...backups];
     return {
-      primary: normalizeModelRoute(rawRouting.primary, DEFAULT_MODEL_ROUTING.primary),
-      backup: normalizeModelRoute(rawRouting.backup, DEFAULT_MODEL_ROUTING.backup),
+      primary: { engine: primary.engine, model: primary.model },
+      backup: backups[0] ? { engine: backups[0].engine, model: backups[0].model } : DEFAULT_MODEL_ROUTING.backup,
+      routes,
     };
   }
 
-  function normalizeSelectionModelRoles(selectionTranslate) {
+  function normalizeSelectionModelRoles(selectionTranslate, modelRouting = DEFAULT_MODEL_ROUTING) {
+    const availableRoles = new Set((modelRouting.routes || DEFAULT_MODEL_ROUTING.routes).map(route => route.role));
     const rawRoles = Array.isArray(selectionTranslate.modelRoles)
       ? selectionTranslate.modelRoles
       : [];
     const roles = rawRoles
       .map(normalizeModelRole)
-      .filter((role, index, arr) => role && arr.indexOf(role) === index);
+      .filter((role, index, arr) => role && availableRoles.has(role) && arr.indexOf(role) === index);
     if (roles.length > 0) return roles;
 
     const legacySlots = Array.isArray(selectionTranslate.presetSlots)
       ? selectionTranslate.presetSlots.map(Number).filter(slot => Number.isInteger(slot) && slot >= 1 && slot <= 3)
       : [];
-    if (legacySlots.length > 1) return ['primary', 'backup'];
+    if (legacySlots.length > 1 && availableRoles.has('backup1')) return ['primary', 'backup1'];
     if (legacySlots.length === 1) return ['primary'];
     return DEFAULT_SELECTION_TRANSLATE.modelRoles;
   }
 
+  function modelRoleLabel(role) {
+    if (role === 'primary') return '主模型';
+    const index = Number(String(role).replace('backup', '')) || 1;
+    return `备用 ${index}`;
+  }
+
   function buildSelectionModels(settings, roles) {
+    const routes = settings.modelRouting?.routes || DEFAULT_MODEL_ROUTING.routes;
     return roles
       .map(normalizeModelRole)
       .filter((role, index, arr) => role && arr.indexOf(role) === index)
       .map((role) => {
-        const route = settings.modelRouting?.[role] || DEFAULT_MODEL_ROUTING[role];
+        const route = routes.find(item => item.role === role);
+        if (!route) return null;
         const engineLabel = route.engine === 'gemini' ? 'Gemini' : 'DeepSeek';
-        const roleLabel = role === 'backup' ? '备用模型' : '主模型';
+        const roleLabel = modelRoleLabel(role);
         return {
           slot: role,
           role,
@@ -105,7 +144,8 @@
           model: route.model,
           label: `${roleLabel} · ${engineLabel}${route.model ? ` ${route.model}` : ''}`,
         };
-      });
+      })
+      .filter(Boolean);
   }
 
   function normalizeInteractionSettings(raw = {}) {
@@ -126,7 +166,7 @@
     if (selectionTranslate.targetLanguages.length === 0) {
       selectionTranslate.targetLanguages = DEFAULT_SELECTION_TRANSLATE.targetLanguages;
     }
-    selectionTranslate.modelRoles = normalizeSelectionModelRoles(rawSelectionTranslate);
+    selectionTranslate.modelRoles = normalizeSelectionModelRoles(rawSelectionTranslate, modelRouting);
     selectionTranslate.maxChars = Number(selectionTranslate.maxChars) || DEFAULT_SELECTION_TRANSLATE.maxChars;
     return { inputTranslate, quickTranslate, selectionTranslate, modelRouting, nativeLanguage };
   }
@@ -226,6 +266,25 @@
     placeCaretAtEnd(el);
   }
 
+  function hasTriggerSpacesBeforeCaret(el) {
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+      const start = el.selectionStart ?? el.value.length;
+      const end = el.selectionEnd ?? start;
+      if (start !== end) return false;
+      return el.value.slice(0, start).endsWith('  ');
+    }
+
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || !sel.isCollapsed) return false;
+    const range = sel.getRangeAt(0);
+    if (!el.contains(range.startContainer)) return false;
+
+    const beforeRange = document.createRange();
+    beforeRange.selectNodeContents(el);
+    beforeRange.setEnd(range.startContainer, range.startOffset);
+    return beforeRange.toString().endsWith('  ');
+  }
+
   async function translateInputBox(el) {
     const { inputTranslate } = interactionSettingsCache || await getInteractionSettings();
     if (inputTranslate.enabled === false) return;
@@ -256,16 +315,20 @@
   }
 
   document.addEventListener('keydown', (event) => {
-    if (event.defaultPrevented || event.isComposing || event.key !== ' ') return;
+    if (event.defaultPrevented || event.isComposing) return;
     const editable = resolveEditableTarget(event.target);
     if (!editable) return;
+    if (event.key !== ' ') {
+      inputSpaceState.set(editable, { count: 0, ts: 0 });
+      return;
+    }
     if (!interactionSettingsCache || interactionSettingsCache.inputTranslate.enabled === false) return;
 
     const now = Date.now();
     const prev = inputSpaceState.get(editable) || { count: 0, ts: 0 };
     const count = now - prev.ts <= SPACE_TRIGGER_WINDOW_MS ? prev.count + 1 : 1;
     inputSpaceState.set(editable, { count, ts: now });
-    if (count < 3) return;
+    if (count < 3 || !hasTriggerSpacesBeforeCaret(editable)) return;
 
     event.preventDefault();
     inputSpaceState.set(editable, { count: 0, ts: 0 });

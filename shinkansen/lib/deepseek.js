@@ -6,6 +6,7 @@ import { DELIMITER, packChunks, buildEffectiveSystemInstruction } from './gemini
 
 export const DEFAULT_DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
 const MAX_BACKOFF_MS = 8000;
+const DEFAULT_FETCH_TIMEOUT_MS = 85_000;
 const SEQ_MARKER_RE = /^«\d+»\s*/;
 
 function normalizeDeepSeekBaseUrl(baseUrl) {
@@ -38,11 +39,20 @@ async function parseJsonResponse(resp) {
   }
 }
 
-async function fetchWithRetry(body, apiKey, { maxRetries = 3, apiUrl = buildDeepSeekChatCompletionsUrl() } = {}) {
+async function fetchWithRetry(body, apiKey, {
+  maxRetries = 3,
+  apiUrl = buildDeepSeekChatCompletionsUrl(),
+  fetchTimeoutMs = DEFAULT_FETCH_TIMEOUT_MS,
+} = {}) {
   let attempt = 0;
+  const timeoutMs = Number.isFinite(Number(fetchTimeoutMs)) && Number(fetchTimeoutMs) > 0
+    ? Number(fetchTimeoutMs)
+    : DEFAULT_FETCH_TIMEOUT_MS;
   // eslint-disable-next-line no-constant-condition
   while (true) {
     let resp;
+    const controller = new AbortController();
+    const abortTimer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       resp = await fetch(apiUrl, {
         method: 'POST',
@@ -51,13 +61,22 @@ async function fetchWithRetry(body, apiKey, { maxRetries = 3, apiUrl = buildDeep
           'Authorization': `Bearer ${apiKey}`,
         },
         body: JSON.stringify(body),
+        signal: controller.signal,
       });
     } catch (err) {
-      await debugLog('error', 'api', 'deepseek fetch network error', { error: err.message, attempt });
+      const isTimeout = err.name === 'AbortError';
+      await debugLog(isTimeout ? 'warn' : 'error', 'api', isTimeout ? 'deepseek fetch timeout' : 'deepseek fetch network error', {
+        error: err.message,
+        attempt,
+        fetchTimeoutMs: timeoutMs,
+      });
+      if (isTimeout) throw new Error(`DeepSeek 请求超时（${timeoutMs}ms）。`);
       if (attempt >= maxRetries) throw new Error('网络错误：' + err.message);
       await sleep(Math.min(MAX_BACKOFF_MS, 500 * Math.pow(2, attempt)));
       attempt += 1;
       continue;
+    } finally {
+      clearTimeout(abortTimer);
     }
 
     if (resp.status === 429 || (resp.status >= 500 && resp.status < 600)) {
@@ -289,11 +308,16 @@ async function translateChunk(texts, settings, glossary, fixedGlossary) {
     reasoningEffort: body.reasoning_effort || null,
     segments: texts.length,
     chars: joined.length,
+    fetchTimeoutMs: config.fetchTimeoutMs || DEFAULT_FETCH_TIMEOUT_MS,
   });
 
   const t0 = Date.now();
   const maxRetries = typeof settings?.maxRetries === 'number' ? settings.maxRetries : 3;
-  const { resp, json } = await fetchWithRetry(body, apiKey, { maxRetries, apiUrl });
+  const { resp, json } = await fetchWithRetry(body, apiKey, {
+    maxRetries,
+    apiUrl,
+    fetchTimeoutMs: config.fetchTimeoutMs || DEFAULT_FETCH_TIMEOUT_MS,
+  });
   const ms = Date.now() - t0;
 
   if (!resp.ok) {

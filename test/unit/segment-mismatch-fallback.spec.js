@@ -79,7 +79,7 @@ test.beforeEach(() => {
   fetchResponses = [];
 });
 
-const SEP_RULE_MARKER = '額外規則（多段翻譯分隔符與序號，極重要）';
+const SEP_RULE_MARKER = '额外规则（多段翻译分隔符与序号，极重要）';
 
 test.describe('v0.78 明確分隔符規則', () => {
   test('多段翻譯 → systemInstruction 包含分隔符規則與正確段數', async () => {
@@ -90,7 +90,7 @@ test.describe('v0.78 明確分隔符規則', () => {
     const sys = lastSystemInstruction();
     expect(sys).toContain(SEP_RULE_MARKER);
     expect(sys).toContain('本批次包含 3 段文字');
-    expect(sys).toContain('恰好輸出 3 段譯文和 2 個分隔符');
+    expect(sys).toContain('恰好输出 3 段译文和 2 个分隔符');
   });
 
   test('單段翻譯 → 不追加分隔符規則', async () => {
@@ -109,7 +109,7 @@ test.describe('v0.78 明確分隔符規則', () => {
     const sys = lastSystemInstruction();
     const basePos = sys.indexOf(BASE_SYSTEM);
     const sepPos = sys.indexOf(SEP_RULE_MARKER);
-    const phPos = sys.indexOf('額外規則（極重要，處理佔位符標記）');
+    const phPos = sys.indexOf('额外规则（极重要，处理占位符标记）');
 
     expect(basePos).toBe(0);
     expect(sepPos).toBeGreaterThan(basePos);

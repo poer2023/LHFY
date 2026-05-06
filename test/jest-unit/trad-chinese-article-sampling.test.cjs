@@ -127,6 +127,76 @@ describe('v1.5.0: 頁面層級簡中偵測 — 從 <article> 取樣', () => {
     expect(state.translated).toBe(false);
   });
 
+  test('feed-like 多 article 页面：第一条中文不应阻止后续英文内容翻译', async () => {
+    const html = `<!DOCTYPE html>
+<html lang="en">
+<head><title>X Feed</title></head>
+<body>
+  <main role="main">
+    <section role="feed">
+      <article><p>逆天了！看看 GPT Image 对中国国画的深刻理解和还原。</p></article>
+      <article><p>This English post should still be translated on a mixed timeline.</p></article>
+    </section>
+  </main>
+</body>
+</html>`;
+
+    const dom = new JSDOM(html, {
+      url: 'https://x.com/home',
+      runScripts: 'dangerously',
+      pretendToBeVisual: true,
+    });
+    const win = dom.window;
+    Object.defineProperty(win.HTMLElement.prototype, 'offsetParent', {
+      configurable: true,
+      get() { return win.document.body; },
+    });
+    Object.defineProperty(win.HTMLElement.prototype, 'innerText', {
+      configurable: true,
+      get() { return this.textContent; },
+      set(value) { this.textContent = value; },
+    });
+    win.HTMLElement.prototype.getBoundingClientRect = function getBoundingClientRect() {
+      return { x: 0, y: 0, top: 0, left: 0, right: 100, bottom: 20, width: 100, height: 20 };
+    };
+    win.chrome = {
+      runtime: {
+        sendMessage: jest.fn().mockImplementation((message) => {
+          if (message?.type === 'TRANSLATE_BATCH') {
+            return Promise.resolve({
+              ok: true,
+              result: message.payload.texts.map(text => `译文：${text}`),
+              usage: { engine: 'deepseek', model: 'deepseek-v4-flash', cacheHits: 0 },
+            });
+          }
+          return Promise.resolve({ ok: true });
+        }),
+        getManifest: jest.fn().mockReturnValue({ version: '1.1.8' }),
+        onMessage: { addListener: jest.fn() },
+      },
+      storage: {
+        sync: {
+          get: jest.fn().mockResolvedValue({ skipSimplifiedChinesePage: true }),
+        },
+        onChanged: { addListener: jest.fn() },
+      },
+    };
+    for (const code of contentScriptCodes) win.eval(code);
+    env = { window: win, document: win.document, chrome: win.chrome, shinkansen: win.__shinkansen, cleanup() { win.close(); } };
+
+    await new Promise(resolve => {
+      win.addEventListener('shinkansen-debug-response', e => resolve(e.detail), { once: true });
+      win.dispatchEvent(new win.CustomEvent('shinkansen-debug-request', {
+        detail: { action: 'TRANSLATE' },
+      }));
+    });
+    await new Promise(r => setTimeout(r, 500));
+
+    expect(win.chrome.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'TRANSLATE_BATCH',
+    }));
+  });
+
   // 注:此负控制组改为纯结构性 unit test (不触发 translatePage)。
   // 理由:translatePage 的“简中检测早退”与“units=0 早退”两条路径都是
   // 同步完成、STATE 最终一致、无 sendMessage、toast 在 closed shadow root 内

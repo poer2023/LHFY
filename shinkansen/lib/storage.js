@@ -46,13 +46,14 @@ function normalizeSelectionModelRoles(savedSelectionTranslate) {
     : [];
   const roles = rawRoles
     .map(role => String(role))
-    .filter((role, index, arr) => ['primary', 'backup'].includes(role) && arr.indexOf(role) === index);
+    .map(role => role === 'backup' ? 'backup1' : role)
+    .filter((role, index, arr) => (role === 'primary' || /^backup\d+$/.test(role)) && arr.indexOf(role) === index);
   if (roles.length > 0) return roles;
 
   const legacySlots = Array.isArray(savedSelectionTranslate?.presetSlots)
     ? savedSelectionTranslate.presetSlots.map(Number).filter(slot => Number.isInteger(slot) && slot >= 1 && slot <= 3)
     : [];
-  if (legacySlots.length > 1) return ['primary', 'backup'];
+  if (legacySlots.length > 1) return ['primary', 'backup1'];
   if (legacySlots.length === 1) return ['primary'];
   return DEFAULT_SETTINGS.selectionTranslate.modelRoles;
 }
@@ -64,6 +65,49 @@ function normalizeSavedSelectionTranslate(savedSelectionTranslate) {
   };
   merged.modelRoles = normalizeSelectionModelRoles(savedSelectionTranslate);
   return merged;
+}
+
+function normalizeModelRoute(route, fallback) {
+  const raw = route && typeof route === 'object' ? route : {};
+  const engine = raw.engine === 'gemini' ? 'gemini' : 'deepseek';
+  const fallbackModel = fallback?.engine === engine ? fallback.model : '';
+  const model = String(raw.model || fallbackModel || (engine === 'gemini'
+    ? DEFAULT_SETTINGS.geminiConfig.model
+    : DEFAULT_SETTINGS.deepseekConfig.model)).trim();
+  return { engine, model };
+}
+
+function normalizeModelRoutes(modelRouting = {}) {
+  const rawRoutes = Array.isArray(modelRouting.routes) ? modelRouting.routes : [];
+  const legacyPrimary = normalizeModelRoute(modelRouting.primary, DEFAULT_SETTINGS.modelRouting.primary);
+  const legacyBackup = normalizeModelRoute(modelRouting.backup, DEFAULT_SETTINGS.modelRouting.backup);
+  const sourceRoutes = rawRoutes.length > 0
+    ? rawRoutes
+    : [
+        { role: 'primary', ...legacyPrimary },
+        { role: 'backup1', ...legacyBackup },
+      ];
+  const cleaned = sourceRoutes
+    .map((route, index) => ({
+      ...normalizeModelRoute(route, index === 0 ? legacyPrimary : legacyBackup),
+      role: route?.role === 'primary' ? 'primary' : 'backup',
+    }))
+    .filter(route => route.model);
+
+  if (cleaned.length === 0) cleaned.push({ role: 'primary', ...DEFAULT_SETTINGS.modelRouting.primary });
+  const primaryIndex = Math.max(0, cleaned.findIndex(route => route.role === 'primary'));
+  const primary = { ...cleaned[primaryIndex], role: 'primary' };
+  const backups = cleaned
+    .filter((_, index) => index !== primaryIndex)
+    .map((route, index) => ({ ...route, role: `backup${index + 1}` }));
+  const routes = [primary, ...backups];
+  return {
+    primary: { engine: primary.engine, model: primary.model },
+    backup: backups[0]
+      ? { engine: backups[0].engine, model: backups[0].model }
+      : { ...DEFAULT_SETTINGS.modelRouting.backup },
+    routes,
+  };
 }
 
 // v0.83: 默认 system prompt 全面升级。
@@ -145,6 +189,10 @@ export const DEFAULT_SETTINGS = {
   modelRouting: {
     primary: { engine: 'deepseek', model: 'deepseek-v4-flash' },
     backup: { engine: 'gemini', model: 'gemini-3-flash-preview' },
+    routes: [
+      { role: 'primary', engine: 'deepseek', model: 'deepseek-v4-flash' },
+      { role: 'backup1', engine: 'gemini', model: 'gemini-3-flash-preview' },
+    ],
   },
   deepseekConfig: {
     baseUrl: 'https://api.deepseek.com',
@@ -166,8 +214,7 @@ export const DEFAULT_SETTINGS = {
     maxOutputTokens: 8192,
     systemInstruction: DEFAULT_SYSTEM_PROMPT,
   },
-  // 计价设置沿用内部 USD 等值字段；DeepSeek 中国 API 官网原价为人民币。
-  // 界面默认按人民币显示，恢复默认时会展示 deepseek-v4-flash 官方中国价。
+  // 计价设置沿用内部 USD 字段；界面可按用户选择的币种显示。
   pricing: {
     inputPerMTok: DEFAULT_DEEPSEEK_PRICING.inputPerMTok,
     cachedInputPerMTok: DEFAULT_DEEPSEEK_PRICING.cachedInputPerMTok,
@@ -241,10 +288,14 @@ export const DEFAULT_SETTINGS = {
   // label 顯示於 options 頁（未來 toast 也可用）。
   // 行為：閒置按 → 啟動對應 preset；翻譯中按 → abort；已翻譯按任意 → restorePage。
   translatePresets: [
-    { slot: 1, engine: 'deepseek', model: 'deepseek-v4-pro', label: 'V4 Pro' },
-    { slot: 2, engine: 'deepseek', model: 'deepseek-v4-flash', label: 'V4 Flash' },
+    { slot: 1, role: 'backup1', label: '备用 1' },
+    { slot: 2, role: 'primary', label: '主模型' },
     { slot: 3, engine: 'google', model: null, label: 'Google MT' },
   ],
+  modelCatalog: {
+    deepseek: [],
+    gemini: [],
+  },
   inputTranslate: {
     enabled: true,
     targetLanguage: 'en',
@@ -307,10 +358,7 @@ export async function getSettings() {
   const merged = {
     ...DEFAULT_SETTINGS,
     ...saved,
-    modelRouting: {
-      primary: { ...DEFAULT_SETTINGS.modelRouting.primary, ...(saved.modelRouting?.primary || {}) },
-      backup: { ...DEFAULT_SETTINGS.modelRouting.backup, ...(saved.modelRouting?.backup || {}) },
-    },
+    modelRouting: normalizeModelRoutes(saved.modelRouting || DEFAULT_SETTINGS.modelRouting),
     deepseekConfig: { ...DEFAULT_SETTINGS.deepseekConfig, ...(saved.deepseekConfig || {}) },
     geminiConfig: { ...DEFAULT_SETTINGS.geminiConfig, ...(saved.geminiConfig || {}) },
     pricing: normalizeSavedPricing(saved.pricing),
@@ -335,6 +383,13 @@ export async function getSettings() {
   // 若使用者曾關閉頁面層級中文偵測，升級後保留這個開關狀態。
   merged.skipSimplifiedChinesePage =
     saved.skipSimplifiedChinesePage ?? saved.skipTraditionalChinesePage ?? DEFAULT_SETTINGS.skipSimplifiedChinesePage;
+  const primaryRoute = merged.modelRouting?.primary || DEFAULT_SETTINGS.modelRouting.primary;
+  merged.primaryEngine = primaryRoute.engine || merged.primaryEngine || DEFAULT_SETTINGS.primaryEngine;
+  if (primaryRoute.engine === 'gemini' && primaryRoute.model) {
+    merged.geminiConfig.model = primaryRoute.model;
+  } else if (primaryRoute.model) {
+    merged.deepseekConfig.model = primaryRoute.model;
+  }
   merged.deepseekApiKey = deepseekApiKey;
   merged.geminiApiKey = geminiApiKey;
   merged.apiKey = merged.primaryEngine === 'gemini' ? geminiApiKey : deepseekApiKey;

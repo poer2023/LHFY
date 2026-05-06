@@ -49,7 +49,7 @@ const settings = {
   maxRetries: 0,
 };
 
-const GLOSSARY_MARKER = '術語對照表';
+const GLOSSARY_MARKER = '术语对照表';
 
 /** 從最近一次 fetch 的 request body 取出 systemInstruction 文字 */
 function lastSystemInstruction() {
@@ -67,7 +67,7 @@ test.describe('systemInstruction 建構順序', () => {
     );
     const sys = lastSystemInstruction();
 
-    const phPos = sys.indexOf('額外規則（極重要，處理佔位符標記）');
+    const phPos = sys.indexOf('额外规则（极重要，处理占位符标记）');
     const glPos = sys.indexOf(GLOSSARY_MARKER);
     expect(phPos).toBeGreaterThan(-1);
     expect(glPos).toBeGreaterThan(-1);
@@ -82,7 +82,7 @@ test.describe('systemInstruction 建構順序', () => {
     );
     const sys = lastSystemInstruction();
 
-    const nlPos = sys.indexOf('額外規則（段落分隔）');
+    const nlPos = sys.indexOf('额外规则（段落分隔）');
     const glPos = sys.indexOf(GLOSSARY_MARKER);
     expect(nlPos).toBeGreaterThan(-1);
     expect(glPos).toBeGreaterThan(-1);
@@ -98,8 +98,8 @@ test.describe('systemInstruction 建構順序', () => {
     const sys = lastSystemInstruction();
 
     const basePos = sys.indexOf(BASE_SYSTEM);
-    const nlPos   = sys.indexOf('額外規則（段落分隔）');
-    const phPos   = sys.indexOf('額外規則（極重要，處理佔位符標記）');
+    const nlPos   = sys.indexOf('额外规则（段落分隔）');
+    const phPos   = sys.indexOf('额外规则（极重要，处理占位符标记）');
     const glPos   = sys.indexOf(GLOSSARY_MARKER);
 
     expect(basePos).toBe(0);
@@ -136,7 +136,7 @@ test.describe('systemInstruction 建構順序', () => {
     const sys = lastSystemInstruction();
     expect(sys).toContain(BASE_SYSTEM);
     expect(sys).toContain(GLOSSARY_MARKER);
-    expect(sys).not.toContain('額外規則（段落分隔）');
-    expect(sys).not.toContain('額外規則（極重要，處理佔位符標記）');
+    expect(sys).not.toContain('额外规则（段落分隔）');
+    expect(sys).not.toContain('额外规则（极重要，处理占位符标记）');
   });
 });
