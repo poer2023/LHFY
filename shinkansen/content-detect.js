@@ -124,6 +124,53 @@
     return true;
   }
 
+  function isNavigationUi(el) {
+    return !!el.closest?.('nav, header, [role="navigation"], [aria-haspopup="menu"], [data-slot="dropdown-menu-trigger"]');
+  }
+
+  function isInsideSkippedInteractiveWidget(el) {
+    let cur = el.parentElement;
+    while (cur && cur !== document.body) {
+      if (
+        SK.BLOCK_TAGS_SET.has(cur.tagName) &&
+        !SK.WIDGET_CHECK_EXEMPT_TAGS.has(cur.tagName) &&
+        isInteractiveWidgetContainer(cur) &&
+        !isNavigationUi(cur)
+      ) {
+        return true;
+      }
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function hasSubstantiveElementChild(el) {
+    return Array.from(el.children).some(child => SK.hasSubstantiveContent(child));
+  }
+
+  function findButtonLabelElement(button) {
+    const candidates = Array.from(button.querySelectorAll('span, p, div'))
+      .filter(el => !hasSubstantiveElementChild(el))
+      .filter(el => SK.isVisible(el))
+      .filter(el => isCandidateText(el));
+    if (candidates.length === 0) return null;
+    return candidates.sort((a, b) =>
+      (a.innerText || '').trim().length - (b.innerText || '').trim().length
+    )[0];
+  }
+
+  function findDirectButtonTextNode(button) {
+    for (const child of button.childNodes) {
+      if (child.nodeType !== Node.TEXT_NODE) continue;
+      const text = (child.nodeValue || '').trim();
+      if (text.length < 2) continue;
+      if (SK.isSimplifiedChinese(text)) continue;
+      if (!/[\p{L}]/u.test(text)) continue;
+      return child;
+    }
+    return null;
+  }
+
   // v1.4.9 Case B helpers
   function hasBrChild(el) {
     for (const child of el.childNodes) {
@@ -396,6 +443,37 @@
       if (stats) stats.leafContentAnchor = (stats.leafContentAnchor || 0) + 1;
       results.push({ kind: 'element', el: a });
       seen.add(a);
+    });
+
+    // v1.4.22: text-bearing buttons must be translatable too.
+    // Keep widget containers skipped, but capture the button label itself so
+    // dropdown arrows/icons and click handlers remain intact.
+    document.querySelectorAll('button, [role="button"]').forEach(button => {
+      if (seen.has(button)) return;
+      if (button.hasAttribute('data-shinkansen-translated')) return;
+      if (isInsideExcludedContainer(button) && !isNavigationUi(button)) return;
+      if (isInsideSkippedInteractiveWidget(button)) return;
+      if (!SK.isVisible(button)) return;
+      if (!isCandidateText(button)) return;
+
+      const labelEl = findButtonLabelElement(button);
+      if (labelEl && !seen.has(labelEl) && !labelEl.hasAttribute('data-shinkansen-translated')) {
+        results.push({ kind: 'element', el: labelEl });
+        seen.add(labelEl);
+        if (stats) stats.buttonLabel = (stats.buttonLabel || 0) + 1;
+        return;
+      }
+
+      const textNode = findDirectButtonTextNode(button);
+      if (!textNode || seen.has(textNode)) return;
+      results.push({
+        kind: 'fragment',
+        el: button,
+        startNode: textNode,
+        endNode: textNode,
+      });
+      seen.add(textNode);
+      if (stats) stats.buttonLabel = (stats.buttonLabel || 0) + 1;
     });
 
     // v1.0.8: leaf content element 補抓（CSS-in-JS 框架）
