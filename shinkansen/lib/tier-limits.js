@@ -24,6 +24,8 @@ export const TIER_LIMITS = {
   free: {
     'deepseek-v4-flash':               { rpm: 60,   tpm: 1_000_000, rpd: 1000 },
     'deepseek-v4-pro':                 { rpm: 60,   tpm: 1_000_000, rpd: 1000 },
+    'sensenova-6.7-flash-lite':        { rpm: 300,  tpm: 1_000_000, rpd: 7200 },
+    'sensenova-u1-fast':               { rpm: 300,  tpm: 1_000_000, rpd: 7200 },
     'gemini-3-flash-preview':        { rpm: 10,   tpm: 250_000,   rpd: 250 },
     'gemini-3.1-flash-lite-preview': { rpm: 15,   tpm: 250_000,   rpd: 1_000 },
     'gemini-3.1-pro-preview':        { rpm: 5,    tpm: 250_000,   rpd: 100 },
@@ -31,6 +33,8 @@ export const TIER_LIMITS = {
   tier1: {
     'deepseek-v4-flash':               { rpm: 60,   tpm: 1_000_000, rpd: 1000 },
     'deepseek-v4-pro':                 { rpm: 60,   tpm: 1_000_000, rpd: 1000 },
+    'sensenova-6.7-flash-lite':        { rpm: 300,  tpm: 1_000_000, rpd: 7200 },
+    'sensenova-u1-fast':               { rpm: 300,  tpm: 1_000_000, rpd: 7200 },
     'gemini-3-flash-preview':        { rpm: 1000, tpm: 2_000_000, rpd: 10_000 },
     'gemini-3.1-flash-lite-preview': { rpm: 4000, tpm: 4_000_000, rpd: 150_000 },
     'gemini-3.1-pro-preview':        { rpm: 225,  tpm: 2_000_000, rpd: 250 },
@@ -38,6 +42,8 @@ export const TIER_LIMITS = {
   tier2: {
     'deepseek-v4-flash':               { rpm: 60,    tpm: 1_000_000,  rpd: 1000 },
     'deepseek-v4-pro':                 { rpm: 60,    tpm: 1_000_000,  rpd: 1000 },
+    'sensenova-6.7-flash-lite':        { rpm: 300,   tpm: 1_000_000,  rpd: 7200 },
+    'sensenova-u1-fast':               { rpm: 300,   tpm: 1_000_000,  rpd: 7200 },
     'gemini-3-flash-preview':        { rpm: 2000,  tpm: 3_000_000,  rpd: 100_000 },
     'gemini-3.1-flash-lite-preview': { rpm: 10000, tpm: 10_000_000, rpd: 350_000 },
     'gemini-3.1-pro-preview':        { rpm: 1000,  tpm: 5_000_000,  rpd: 50_000 },
@@ -58,6 +64,8 @@ export function getLimitsForSettings(settings) {
   const primaryEngine = settings?.primaryEngine || 'deepseek';
   const model = primaryEngine === 'gemini'
     ? (settings?.geminiConfig?.model || 'gemini-3-flash-preview')
+    : primaryEngine === 'sensenova'
+      ? (settings?.sensenovaConfig?.model || 'sensenova-6.7-flash-lite')
     : (settings?.deepseekConfig?.model || 'deepseek-v4-flash');
   const tierTable = TIER_LIMITS[tier];
   const base = (tierTable && tierTable[model]) || FALLBACK_LIMITS;

@@ -171,6 +171,22 @@
     return null;
   }
 
+  function findDirectCandidateTextNode(el) {
+    for (const child of el.childNodes) {
+      if (child.nodeType !== Node.TEXT_NODE) continue;
+      const text = (child.nodeValue || '').trim();
+      if (text.length < 2) continue;
+      if (SK.isSimplifiedChinese(text)) continue;
+      if (!/[\p{L}]/u.test(text)) continue;
+      return child;
+    }
+    return null;
+  }
+
+  function labelContainsControl(label) {
+    return !!label.querySelector('input, textarea, select, button, [role="button"], [role="textbox"]');
+  }
+
   // v1.4.9 Case B helpers
   function hasBrChild(el) {
     for (const child of el.childNodes) {
@@ -445,6 +461,18 @@
       seen.add(a);
     });
 
+    document.querySelectorAll('footer a, [role="contentinfo"] a').forEach(a => {
+      if (seen.has(a)) return;
+      if (a.hasAttribute('data-shinkansen-translated')) return;
+      if (SK.containsBlockDescendant(a)) return;
+      if (isInsideExcludedContainer(a)) return;
+      if (!SK.isVisible(a)) return;
+      if (!isCandidateText(a)) return;
+      if (stats) stats.footerAnchor = (stats.footerAnchor || 0) + 1;
+      results.push({ kind: 'element', el: a });
+      seen.add(a);
+    });
+
     // v1.4.22: text-bearing buttons must be translatable too.
     // Keep widget containers skipped, but capture the button label itself so
     // dropdown arrows/icons and click handlers remain intact.
@@ -474,6 +502,34 @@
       });
       seen.add(textNode);
       if (stats) stats.buttonLabel = (stats.buttonLabel || 0) + 1;
+    });
+
+    // Form labels are often outside normal paragraph tags, or wrap an input.
+    // Capture only the visible label text so translating it cannot remove form controls.
+    document.querySelectorAll('label, legend').forEach(label => {
+      if (seen.has(label)) return;
+      if (label.hasAttribute('data-shinkansen-translated')) return;
+      if (isInsideExcludedContainer(label)) return;
+      if (!SK.isVisible(label)) return;
+      if (!isCandidateText(label)) return;
+
+      if (!labelContainsControl(label) && !SK.containsBlockDescendant(label)) {
+        results.push({ kind: 'element', el: label });
+        seen.add(label);
+        if (stats) stats.formLabel = (stats.formLabel || 0) + 1;
+        return;
+      }
+
+      const textNode = findDirectCandidateTextNode(label);
+      if (!textNode || seen.has(textNode)) return;
+      results.push({
+        kind: 'fragment',
+        el: label,
+        startNode: textNode,
+        endNode: textNode,
+      });
+      seen.add(textNode);
+      if (stats) stats.formLabel = (stats.formLabel || 0) + 1;
     });
 
     // v1.0.8: leaf content element 補抓（CSS-in-JS 框架）

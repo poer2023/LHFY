@@ -191,6 +191,7 @@
           翻译引擎
           <select id="preset-engine-2">
             <option value="deepseek">DeepSeek</option>
+            <option value="sensenova">SenseNova</option>
             <option value="gemini">Gemini</option>
             <option value="google">Google Translate</option>
           </select>
@@ -200,6 +201,8 @@
           <select id="preset-model-2">
             <option value="deepseek-v4-flash">deepseek-v4-flash</option>
             <option value="deepseek-v4-pro">deepseek-v4-pro</option>
+            <option value="sensenova-6.7-flash-lite">sensenova-6.7-flash-lite</option>
+            <option value="sensenova-u1-fast">sensenova-u1-fast</option>
             <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview</option>
             <option value="gemini-3-flash-preview">gemini-3-flash-preview</option>
             <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview</option>
@@ -213,6 +216,7 @@
         <input type="hidden" id="preset-label-3" value="备用 3">
         <select id="preset-engine-1">
           <option value="deepseek">DeepSeek</option>
+          <option value="sensenova">SenseNova</option>
           <option value="gemini">Gemini</option>
           <option value="google">Google Translate</option>
         </select>
@@ -220,6 +224,8 @@
           <select id="preset-model-1">
             <option value="deepseek-v4-flash">deepseek-v4-flash</option>
             <option value="deepseek-v4-pro">deepseek-v4-pro</option>
+            <option value="sensenova-6.7-flash-lite">sensenova-6.7-flash-lite</option>
+            <option value="sensenova-u1-fast">sensenova-u1-fast</option>
             <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview</option>
             <option value="gemini-3-flash-preview">gemini-3-flash-preview</option>
             <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview</option>
@@ -227,6 +233,7 @@
         </label>
         <select id="preset-engine-3">
           <option value="deepseek">DeepSeek</option>
+          <option value="sensenova">SenseNova</option>
           <option value="gemini">Gemini</option>
           <option value="google">Google Translate</option>
         </select>
@@ -234,6 +241,8 @@
           <select id="preset-model-3">
             <option value="deepseek-v4-flash">deepseek-v4-flash</option>
             <option value="deepseek-v4-pro">deepseek-v4-pro</option>
+            <option value="sensenova-6.7-flash-lite">sensenova-6.7-flash-lite</option>
+            <option value="sensenova-u1-fast">sensenova-u1-fast</option>
             <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview</option>
             <option value="gemini-3-flash-preview">gemini-3-flash-preview</option>
             <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview</option>
@@ -382,6 +391,53 @@
           </button>
         </div>
         <div class="model-list-result provider-model-card" id="deepseek-model-list" data-provider-label="deepseek"></div>
+      </div>
+    </section>
+
+    <section class="model-provider-block" data-provider="sensenova">
+      <div class="model-provider-heading">
+        <h2>SenseNova</h2>
+        <span class="model-provider-tag">OpenAI Compatible</span>
+        <span class="model-provider-subtitle">商汤大模型服务</span>
+      </div>
+
+      <div class="model-setting-item">
+        <div class="model-setting-header">
+          <h3>API 密钥</h3>
+        </div>
+        <div class="setting-input-combo">
+          <input type="password" id="sensenovaApiKey" aria-label="SenseNova API 密钥" placeholder="粘贴 sk- 开头的 SenseNova API Key，可选">
+          <button type="button" id="toggle-sensenova-api-key" class="input-icon-btn" aria-label="显示 SenseNova API Key">显示</button>
+          <button type="button" id="test-sensenova" class="combo-action">检测</button>
+        </div>
+        <div class="model-setting-help">
+          <a href="https://token.sensenova.cn" target="_blank" rel="noopener">获取密钥</a>
+          <span id="sensenova-test-status"></span>
+        </div>
+      </div>
+
+      <div class="model-setting-item">
+        <div class="model-setting-header">
+          <h3>API 地址</h3>
+        </div>
+        <input type="text" id="sensenovaBaseUrl" aria-label="SenseNova API 地址" placeholder="https://token.sensenova.cn/v1">
+        <div class="model-setting-help">
+          <span id="sensenova-url-preview">预览：https://token.sensenova.cn/v1/chat/completions</span>
+        </div>
+      </div>
+
+      <div class="model-setting-item">
+        <div class="model-setting-header with-action">
+          <div class="model-setting-title-row">
+            <h3>模型</h3>
+            <span class="model-count-badge">0</span>
+          </div>
+          <button type="button" id="fetch-sensenova-models" class="model-fetch-button">
+            <span aria-hidden="true">↻</span>
+            获取模型列表
+          </button>
+        </div>
+        <div class="model-list-result provider-model-card" id="sensenova-model-list" data-provider-label="sensenova"></div>
       </div>
     </section>
 
@@ -871,6 +927,7 @@
         引擎
         <select id="ytEngine">
           <option value="deepseek">DeepSeek（默认，需要 API Key）</option>
+          <option value="sensenova">SenseNova（需要 API Key）</option>
           <option value="gemini">Gemini（备用，需要 API Key）</option>
           <option value="google">Google Translate（免费，速度较快，不需 API Key）</option>
         </select>
@@ -912,6 +969,8 @@
           <option value="">（与文章翻译相同）</option>
           <option value="deepseek-v4-flash">deepseek-v4-flash（¥0.956 / ¥0.019 cache / ¥1.91）— 推荐</option>
           <option value="deepseek-v4-pro">deepseek-v4-pro（¥2.97 / ¥0.025 cache / ¥5.94）— 更强</option>
+          <option value="sensenova-6.7-flash-lite">sensenova-6.7-flash-lite</option>
+          <option value="sensenova-u1-fast">sensenova-u1-fast</option>
           <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview（¥0.683 / ¥2.05）— 便宜，字幕质量足够</option>
           <option value="gemini-3-flash-preview">gemini-3-flash-preview（¥3.42 / ¥20.49）— 推荐</option>
           <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview（¥13.66 / ¥81.96）— 不推荐用于普通字幕</option>

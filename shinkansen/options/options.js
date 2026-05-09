@@ -84,9 +84,10 @@ const customDateTimes = new Map();
 const DATE_TIME_WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 const VALID_TARGET_LANGUAGES = ['zh-CN', 'en', 'ja', 'zh-TW', 'ko', 'fr', 'es'];
 const MODEL_CHOICE_SEPARATOR = ':';
-const MODEL_PROVIDER_LABELS = { deepseek: 'DeepSeek', gemini: 'Gemini' };
+const MODEL_PROVIDER_LABELS = { deepseek: 'DeepSeek', sensenova: 'SenseNova', gemini: 'Gemini' };
 const PROVIDER_DEFAULT_MODELS = {
   deepseek: ['deepseek-v4-flash', 'deepseek-v4-pro'],
+  sensenova: ['sensenova-6.7-flash-lite', 'sensenova-u1-fast', 'deepseek-v4-flash'],
   gemini: ['gemini-3-flash-preview', 'gemini-3.1-flash-lite-preview', 'gemini-3.1-pro-preview'],
 };
 const SAVABLE_TAB_IDS = ['settings', 'gemini', 'shortcuts', 'selection', 'glossary', 'youtube', 'log'];
@@ -113,6 +114,8 @@ const FIELD_LABELS = {
   nativeLanguage: '母语',
   apiKey: 'DeepSeek API 密钥',
   deepseekBaseUrl: 'DeepSeek API 地址',
+  sensenovaApiKey: 'SenseNova API 密钥',
+  sensenovaBaseUrl: 'SenseNova API 地址',
   geminiApiKey: 'Gemini API 密钥',
   geminiBaseUrl: 'Gemini API 地址',
   geminiServiceTier: 'Gemini Service Tier',
@@ -139,12 +142,12 @@ const FIELD_LABELS = {
 };
 let dirtyBaseline = null;
 let currentDirtyFields = [];
-let providerModelCatalog = { deepseek: [], gemini: [] };
+let providerModelCatalog = { deepseek: [], sensenova: [], gemini: [] };
 let modelRoutes = [];
 
 function parseModelChoice(value, fallback = { engine: 'deepseek', model: 'deepseek-v4-flash' }) {
   const [engineRaw, ...modelParts] = String(value || '').split(MODEL_CHOICE_SEPARATOR);
-  const engine = engineRaw === 'gemini' ? 'gemini' : 'deepseek';
+  const engine = engineRaw === 'gemini' || engineRaw === 'sensenova' ? engineRaw : 'deepseek';
   const model = modelParts.join(MODEL_CHOICE_SEPARATOR) || fallback.model;
   return { engine, model };
 }
@@ -155,7 +158,7 @@ function modelChoiceValue(choice, fallback) {
 }
 
 function normalizeModelProvider(engine) {
-  return engine === 'gemini' ? 'gemini' : 'deepseek';
+  return engine === 'gemini' || engine === 'sensenova' ? engine : 'deepseek';
 }
 
 function normalizeModelRole(role) {
@@ -349,7 +352,8 @@ function syncModelRoutesToDependentOptions() {
 
 function addModelRoute() {
   const usedGemini = modelRoutes.some(route => route.engine === 'gemini');
-  const engine = usedGemini ? 'deepseek' : 'gemini';
+  const usedSenseNova = modelRoutes.some(route => route.engine === 'sensenova');
+  const engine = !usedSenseNova ? 'sensenova' : (!usedGemini ? 'gemini' : 'deepseek');
   modelRoutes = cloneModelRoutes([
     ...modelRoutes,
     { role: 'backup', engine, model: getProviderModelOptions(engine)[0] || PROVIDER_DEFAULT_MODELS[engine][0] },
@@ -1068,6 +1072,7 @@ function normalizeCatalogModels(models = []) {
 function normalizeProviderModelCatalog(catalog = {}) {
   return {
     deepseek: normalizeCatalogModels(catalog.deepseek),
+    sensenova: normalizeCatalogModels(catalog.sensenova),
     gemini: normalizeCatalogModels(catalog.gemini),
   };
 }
@@ -1075,6 +1080,7 @@ function normalizeProviderModelCatalog(catalog = {}) {
 function cloneProviderModelCatalog() {
   return {
     deepseek: providerModelCatalog.deepseek.map(model => ({ id: model.id })),
+    sensenova: providerModelCatalog.sensenova.map(model => ({ id: model.id })),
     gemini: providerModelCatalog.gemini.map(model => ({ id: model.id })),
   };
 }
@@ -1083,14 +1089,16 @@ async function load() {
   const saved = await browser.storage.sync.get(null);
   const {
     deepseekApiKey = '',
+    sensenovaApiKey = '',
     geminiApiKey = '',
     apiKey: legacyApiKey = '',
-  } = await browser.storage.local.get(['deepseekApiKey', 'geminiApiKey', 'apiKey']);
+  } = await browser.storage.local.get(['deepseekApiKey', 'sensenovaApiKey', 'geminiApiKey', 'apiKey']);
   const s = {
     ...DEFAULTS,
     ...saved,
     modelRouting: buildModelRoutingForSave(normalizeModelRoutesFromRouting(saved.modelRouting || DEFAULTS.modelRouting)),
     deepseekConfig: { ...DEFAULTS.deepseekConfig, ...(saved.deepseekConfig || {}) },
+    sensenovaConfig: { ...DEFAULTS.sensenovaConfig, ...(saved.sensenovaConfig || {}) },
     geminiConfig: { ...DEFAULTS.geminiConfig, ...(saved.geminiConfig || {}) },
     pricing: normalizeSavedPricing(saved.pricing),
     ytSubtitle: {
@@ -1108,6 +1116,7 @@ async function load() {
         : DEFAULTS.selectionTranslate.modelRoles,
     },
     deepseekApiKey,
+    sensenovaApiKey,
     geminiApiKey: geminiApiKey || legacyApiKey,
   };
   lastLoadedSettings = s;
@@ -1115,8 +1124,10 @@ async function load() {
   modelRoutes = normalizeModelRoutesFromRouting(s.modelRouting);
   s.selectionTranslate.modelRoles = normalizeSelectionModelRoles(s.selectionTranslate);
   $('apiKey').value = s.deepseekApiKey;
+  if ($('sensenovaApiKey')) $('sensenovaApiKey').value = s.sensenovaApiKey;
   if ($('geminiApiKey')) $('geminiApiKey').value = s.geminiApiKey;
   if ($('deepseekBaseUrl')) $('deepseekBaseUrl').value = s.deepseekConfig.baseUrl || DEFAULTS.deepseekConfig.baseUrl;
+  if ($('sensenovaBaseUrl')) $('sensenovaBaseUrl').value = s.sensenovaConfig.baseUrl || DEFAULTS.sensenovaConfig.baseUrl;
   if ($('geminiBaseUrl')) $('geminiBaseUrl').value = s.geminiConfig.baseUrl || DEFAULTS.geminiConfig.baseUrl;
   if ($('nativeLanguage')) $('nativeLanguage').value = VALID_TARGET_LANGUAGES.includes(s.nativeLanguage)
     ? s.nativeLanguage
@@ -1158,7 +1169,7 @@ async function load() {
 
   // 效能與配額
   $('tier').value = s.tier || 'tier1';
-  applyTierToInputs($('tier').value, s.deepseekConfig.model);
+  applyTierToInputs($('tier').value, getPrimaryModelRoute().model || s.deepseekConfig.model);
   // 若有 override 則把 override 填進去覆蓋 tier 預設
   if (s.rpmOverride) $('rpm').value = s.rpmOverride;
   if (s.tpmOverride) $('tpm').value = s.tpmOverride;
@@ -1254,13 +1265,14 @@ async function load() {
     $(`preset-engine-${slot}`).value = routeForPreset
       ? routeForPreset.engine
       : (p.engine === 'google' ? 'google'
-        : (p.engine === 'gemini' ? 'gemini' : 'deepseek'));
+        : (p.engine === 'gemini' || p.engine === 'sensenova' ? p.engine : 'deepseek'));
     const modelSel = $(`preset-model-${slot}`);
     const presetModel = routeForPreset?.model || p.model;
     if (presetModel && [...modelSel.options].some(o => o.value === presetModel)) {
       modelSel.value = presetModel;
     } else {
-      modelSel.value = (routeForPreset?.engine || p.engine) === 'gemini' ? 'gemini-3-flash-preview' : 'deepseek-v4-flash';
+      const presetEngine = routeForPreset?.engine || p.engine;
+      modelSel.value = PROVIDER_DEFAULT_MODELS[presetEngine]?.[0] || 'deepseek-v4-flash';
     }
     updatePresetModelVisibility(slot);
   }
@@ -1312,6 +1324,7 @@ async function refreshPresetKeyBindings() {
 async function save() {
   await browser.storage.local.set({
     deepseekApiKey: $('apiKey').value.trim(),
+    sensenovaApiKey: ($('sensenovaApiKey')?.value || '').trim(),
     geminiApiKey: ($('geminiApiKey')?.value || '').trim(),
   });
   await browser.storage.local.remove('apiKey');
@@ -1323,10 +1336,15 @@ async function save() {
     ...DEFAULTS.deepseekConfig,
     ...(lastLoadedSettings?.deepseekConfig || {}),
   };
+  const previousSenseNovaConfig = {
+    ...DEFAULTS.sensenovaConfig,
+    ...(lastLoadedSettings?.sensenovaConfig || {}),
+  };
   modelRoutes = readModelRoutesFromUi();
   const modelRouting = buildModelRoutingForSave(modelRoutes);
   const primaryRouting = modelRouting.primary;
   const selectedDeepSeekModel = primaryRouting.engine === 'deepseek' ? primaryRouting.model : getSelectedModel();
+  const selectedSenseNovaModel = primaryRouting.engine === 'sensenova' ? primaryRouting.model : previousSenseNovaConfig.model;
   const selectedGeminiModel = primaryRouting.engine === 'gemini' ? primaryRouting.model : getGeminiSelectedModel();
   const settings = {
     primaryEngine: primaryRouting.engine,
@@ -1338,6 +1356,15 @@ async function save() {
       model: selectedDeepSeekModel,
       thinking: $('thinkingMode')?.value || 'disabled',
       reasoningEffort: $('reasoningEffort')?.value || 'high',
+      temperature: Number($('temperature').value),
+      topP: Number($('topP').value),
+      maxOutputTokens: Number($('maxOutputTokens').value),
+      systemInstruction: $('systemInstruction').value,
+    },
+    sensenovaConfig: {
+      ...previousSenseNovaConfig,
+      baseUrl: ($('sensenovaBaseUrl')?.value || DEFAULTS.sensenovaConfig.baseUrl).trim(),
+      model: selectedSenseNovaModel,
       temperature: Number($('temperature').value),
       topP: Number($('topP').value),
       maxOutputTokens: Number($('maxOutputTokens').value),
@@ -1420,7 +1447,7 @@ async function save() {
         return { slot, role: 'backup1', label: '备用 1' };
       }
       const engineValue = $(`preset-engine-${slot}`).value;
-      const engine = engineValue === 'google' ? 'google' : (engineValue === 'gemini' ? 'gemini' : 'deepseek');
+      const engine = engineValue === 'google' ? 'google' : (engineValue === 'gemini' || engineValue === 'sensenova' ? engineValue : 'deepseek');
       const model = engine === 'google' ? null : ($(`preset-model-${slot}`).value || null);
       const label = slot === 2
         ? (engine === 'google' ? 'Google Translate' : (model || '快捷翻译'))
@@ -1996,12 +2023,13 @@ function updateProviderModelCount(container, count) {
 }
 
 function renderProviderModelCatalog(provider) {
-  const listId = provider === 'gemini' ? 'gemini-model-list' : 'deepseek-model-list';
+  const listId = `${provider}-model-list`;
   renderProviderModelList(listId, providerModelCatalog[provider] || []);
 }
 
 function renderProviderModelCatalogs() {
   renderProviderModelCatalog('deepseek');
+  renderProviderModelCatalog('sensenova');
   renderProviderModelCatalog('gemini');
 }
 
@@ -2029,9 +2057,7 @@ async function deleteProviderCatalogModel(provider, modelId) {
 }
 
 function providerButtonIds(provider) {
-  return provider === 'gemini'
-    ? ['test-gemini', 'fetch-gemini-models']
-    : ['test-deepseek', 'fetch-deepseek-models'];
+  return [`test-${provider}`, `fetch-${provider}-models`];
 }
 
 function setProviderBusy(provider, busy) {
@@ -2051,29 +2077,50 @@ function deepseekPreviewUrl() {
   return `${base}/chat/completions`;
 }
 
+function sensenovaPreviewUrl() {
+  const base = trimTrailingSlash($('sensenovaBaseUrl')?.value) || DEFAULTS.sensenovaConfig.baseUrl;
+  if (/\/chat\/completions$/i.test(base)) return base;
+  return `${base}/chat/completions`;
+}
+
 function geminiPreviewUrl() {
   const base = trimTrailingSlash($('geminiBaseUrl')?.value) || DEFAULTS.geminiConfig.baseUrl;
   return `${base}/models`;
 }
 
+function getProviderSelectedModel(provider) {
+  if (provider === 'gemini') return getGeminiSelectedModel();
+  if ($('model-route-list')) modelRoutes = readModelRoutesFromUi();
+  const routeModel = cloneModelRoutes().find(route => route.engine === provider)?.model;
+  if (routeModel) return routeModel;
+  if (provider === 'sensenova') return lastLoadedSettings?.sensenovaConfig?.model || DEFAULTS.sensenovaConfig.model;
+  return getSelectedModel();
+}
+
 function updateApiUrlPreviews() {
   if ($('deepseek-url-preview')) $('deepseek-url-preview').textContent = `预览：${deepseekPreviewUrl()}`;
+  if ($('sensenova-url-preview')) $('sensenova-url-preview').textContent = `预览：${sensenovaPreviewUrl()}`;
   if ($('gemini-url-preview')) $('gemini-url-preview').textContent = `预览：${geminiPreviewUrl()}`;
 }
 
 function buildProviderPayload(provider) {
   const isGemini = provider === 'gemini';
+  const fieldPrefix = provider === 'sensenova' ? 'sensenova' : provider;
+  const apiKeyValue = isGemini
+    ? $('geminiApiKey')?.value
+    : provider === 'sensenova'
+      ? $('sensenovaApiKey')?.value
+      : $('apiKey')?.value;
   return {
     provider,
-    apiKey: (isGemini ? $('geminiApiKey')?.value : $('apiKey')?.value || '').trim(),
-    baseUrl: (isGemini ? $('geminiBaseUrl')?.value : $('deepseekBaseUrl')?.value || '').trim(),
-    model: isGemini ? getGeminiSelectedModel() : getSelectedModel(),
+    apiKey: String(apiKeyValue || '').trim(),
+    baseUrl: (isGemini ? $('geminiBaseUrl')?.value : $(`${fieldPrefix}BaseUrl`)?.value || '').trim(),
+    model: getProviderSelectedModel(provider),
   };
 }
 
 async function testProvider(provider) {
-  const isGemini = provider === 'gemini';
-  const statusEl = $(isGemini ? 'gemini-test-status' : 'deepseek-test-status');
+  const statusEl = $(`${provider}-test-status`);
   const payload = buildProviderPayload(provider);
   if (statusEl) statusEl.textContent = '检测中…';
   setProviderBusy(provider, true);
@@ -2089,8 +2136,7 @@ async function testProvider(provider) {
 }
 
 async function fetchProviderModels(provider) {
-  const isGemini = provider === 'gemini';
-  const statusEl = $(isGemini ? 'gemini-test-status' : 'deepseek-test-status');
+  const statusEl = $(`${provider}-test-status`);
   const payload = buildProviderPayload(provider);
   if (statusEl) statusEl.textContent = '获取中…';
   setProviderBusy(provider, true);
@@ -2108,12 +2154,15 @@ async function fetchProviderModels(provider) {
 
 initSortableChoiceList('selection-language-list');
 $('test-deepseek')?.addEventListener('click', () => testProvider('deepseek'));
+$('test-sensenova')?.addEventListener('click', () => testProvider('sensenova'));
 $('test-gemini')?.addEventListener('click', () => testProvider('gemini'));
 $('fetch-deepseek-models')?.addEventListener('click', () => fetchProviderModels('deepseek'));
+$('fetch-sensenova-models')?.addEventListener('click', () => fetchProviderModels('sensenova'));
 $('fetch-gemini-models')?.addEventListener('click', () => fetchProviderModels('gemini'));
 $('deepseekBaseUrl')?.addEventListener('input', updateApiUrlPreviews);
+$('sensenovaBaseUrl')?.addEventListener('input', updateApiUrlPreviews);
 $('geminiBaseUrl')?.addEventListener('input', updateApiUrlPreviews);
-for (const [listId, provider] of [['deepseek-model-list', 'deepseek'], ['gemini-model-list', 'gemini']]) {
+for (const [listId, provider] of [['deepseek-model-list', 'deepseek'], ['sensenova-model-list', 'sensenova'], ['gemini-model-list', 'gemini']]) {
   $(listId)?.addEventListener('click', async (event) => {
     const button = event.target.closest('.provider-model-delete');
     if (!button) return;
@@ -2142,6 +2191,9 @@ function togglePasswordField(inputId, buttonId, label) {
 // 顯示/隱藏 DeepSeek API Key 切換（v0.63）— 讓使用者能確認貼上去的 key 沒有貼錯
 $('toggle-api-key').addEventListener('click', () => {
   togglePasswordField('apiKey', 'toggle-api-key', 'DeepSeek API Key');
+});
+$('toggle-sensenova-api-key')?.addEventListener('click', () => {
+  togglePasswordField('sensenovaApiKey', 'toggle-sensenova-api-key', 'SenseNova API Key');
 });
 $('toggle-gemini-api-key')?.addEventListener('click', () => {
   togglePasswordField('geminiApiKey', 'toggle-gemini-api-key', 'Gemini API Key');
@@ -2231,7 +2283,7 @@ function sanitizeImport(raw) {
     autoTranslate:       { type: 'boolean' },
     debugLog:            { type: 'boolean' },
     skipSimplifiedChinesePage: { type: 'boolean' },
-    primaryEngine:       { type: 'string', oneOf: ['deepseek', 'gemini'] },
+    primaryEngine:       { type: 'string', oneOf: ['deepseek', 'sensenova', 'gemini'] },
     nativeLanguage:      { type: 'string', oneOf: VALID_TARGET_LANGUAGES },
     currencyDisplay:     { type: 'string', oneOf: ['CNY', 'USD'] },
     usdCnyRate:          { type: 'number', min: 0.001, max: 20 },
@@ -2291,6 +2343,33 @@ function sanitizeImport(raw) {
       dcClean[key] = v;
     }
     if (Object.keys(dcClean).length > 0) clean.deepseekConfig = dcClean;
+  }
+
+  // sensenovaConfig 子物件
+  if (raw.sensenovaConfig && typeof raw.sensenovaConfig === 'object') {
+    const sc = raw.sensenovaConfig;
+    const scClean = {};
+    const scRules = {
+      baseUrl:          { type: 'string' },
+      model:            { type: 'string' },
+      temperature:      { type: 'number', min: 0, max: 2 },
+      topP:             { type: 'number', min: 0, max: 1 },
+      maxOutputTokens:  { type: 'number', min: 256, max: 384000, int: true },
+      systemInstruction:{ type: 'string' },
+    };
+    for (const [key, rule] of Object.entries(scRules)) {
+      if (!(key in sc)) continue;
+      const v = sc[key];
+      if (typeof v !== rule.type) { warnings.push(`sensenovaConfig.${key}：类型错误，已跳过`); continue; }
+      if (rule.type === 'number') {
+        if (!Number.isFinite(v)) { warnings.push(`sensenovaConfig.${key}：非有效数字，已跳过`); continue; }
+        if (rule.min !== undefined && v < rule.min) { warnings.push(`sensenovaConfig.${key}：${v} 低于下限 ${rule.min}，已跳过`); continue; }
+        if (rule.max !== undefined && v > rule.max) { warnings.push(`sensenovaConfig.${key}：${v} 超过上限 ${rule.max}，已跳过`); continue; }
+        if (rule.int && !Number.isInteger(v)) { warnings.push(`sensenovaConfig.${key}：需为整数，已跳过`); continue; }
+      }
+      scClean[key] = v;
+    }
+    if (Object.keys(scClean).length > 0) clean.sensenovaConfig = scClean;
   }
 
   // geminiConfig 子物件

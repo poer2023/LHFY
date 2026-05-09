@@ -23,6 +23,12 @@
       { role: 'backup1', engine: 'gemini', model: 'gemini-3-flash-preview' },
     ],
   };
+  const MODEL_PROVIDER_LABELS = { deepseek: 'DeepSeek', sensenova: 'SenseNova', gemini: 'Gemini' };
+  const MODEL_PROVIDER_DEFAULTS = {
+    deepseek: 'deepseek-v4-flash',
+    sensenova: 'sensenova-6.7-flash-lite',
+    gemini: 'gemini-3-flash-preview',
+  };
   const DEFAULT_SELECTION_TRANSLATE = {
     enabled: true,
     targetLanguages: ['zh-CN'],
@@ -63,10 +69,10 @@
 
   function normalizeModelRoute(route, fallback) {
     const raw = route && typeof route === 'object' ? route : {};
-    const engine = raw.engine === 'gemini' || raw.engine === 'deepseek'
+    const engine = raw.engine === 'gemini' || raw.engine === 'deepseek' || raw.engine === 'sensenova'
       ? raw.engine
       : fallback.engine;
-    const engineDefault = engine === 'gemini' ? DEFAULT_MODEL_ROUTING.backup.model : DEFAULT_MODEL_ROUTING.primary.model;
+    const engineDefault = MODEL_PROVIDER_DEFAULTS[engine] || DEFAULT_MODEL_ROUTING.primary.model;
     return {
       engine,
       model: String(raw.model || (fallback.engine === engine ? fallback.model : '') || engineDefault || '').trim(),
@@ -135,7 +141,7 @@
       .map((role) => {
         const route = routes.find(item => item.role === role);
         if (!route) return null;
-        const engineLabel = route.engine === 'gemini' ? 'Gemini' : 'DeepSeek';
+        const engineLabel = MODEL_PROVIDER_LABELS[route.engine] || route.engine;
         const roleLabel = modelRoleLabel(role);
         return {
           slot: role,

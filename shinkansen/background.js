@@ -13,6 +13,8 @@ import {
   extractDeepSeekGlossary,
   buildDeepSeekChatCompletionsUrl,
   buildDeepSeekModelsUrl,
+  buildSenseNovaChatCompletionsUrl,
+  buildSenseNovaModelsUrl,
 } from './lib/deepseek.js';
 import { translateGoogleBatch } from './lib/google-translate.js';
 import { getSettings, DEFAULT_SETTINGS, DEFAULT_SUBTITLE_SYSTEM_PROMPT } from './lib/storage.js';
@@ -33,6 +35,12 @@ const TARGET_LANGUAGES = {
   ko: { label: '韩文', google: 'ko' },
   fr: { label: '法文', google: 'fr' },
   es: { label: '西班牙文', google: 'es' },
+};
+
+const LLM_ENGINE_LABELS = {
+  deepseek: 'DeepSeek',
+  sensenova: 'SenseNova',
+  gemini: 'Gemini',
 };
 
 function normalizeTargetLanguage(language) {
@@ -144,9 +152,7 @@ async function initLimiter() {
   const settings = await getSettings();
   const limits = getLimitsForSettings(settings);
   limiter = new RateLimiter(limits);
-  const model = settings.primaryEngine === 'gemini'
-    ? settings.geminiConfig?.model
-    : settings.deepseekConfig?.model;
+  const model = getEngineConfig(settings, normalizeLLMEngine(settings.primaryEngine))?.model;
   debugLog('info', 'rate-limit', 'rate limiter initialized', {
     tier: settings.tier,
     engine: settings.primaryEngine || 'deepseek',
@@ -162,7 +168,7 @@ initLimiter();
 browser.storage.onChanged.addListener((changes, area) => {
   if (area !== 'sync') return;
   // 只要設定類相關欄位變動就重新套用上限
-  const relevant = ['tier', 'primaryEngine', 'modelRouting', 'deepseekConfig', 'geminiConfig', 'safetyMargin', 'rpmOverride', 'tpmOverride', 'rpdOverride'];
+  const relevant = ['tier', 'primaryEngine', 'modelRouting', 'deepseekConfig', 'sensenovaConfig', 'geminiConfig', 'safetyMargin', 'rpmOverride', 'tpmOverride', 'rpdOverride'];
   if (relevant.some(k => k in changes)) {
     getSettings().then(settings => {
       const limits = getLimitsForSettings(settings);
@@ -387,17 +393,17 @@ function normalizeProviderModelList(provider, json) {
 
 async function getProviderRequestConfig(payload) {
   const settings = await getSettings();
-  const provider = payload?.provider === 'gemini' ? 'gemini' : 'deepseek';
+  const provider = payload?.provider === 'gemini' || payload?.provider === 'sensenova' ? payload.provider : 'deepseek';
   const apiKey = String(payload?.apiKey || getEngineApiKey(settings, provider) || '').trim();
   if (!apiKey) {
-    throw new Error(`请先填写 ${provider === 'gemini' ? 'Gemini' : 'DeepSeek'} API Key`);
+    throw new Error(`请先填写 ${LLM_ENGINE_LABELS[provider] || provider} API Key`);
   }
 
   const baseUrl = String(payload?.baseUrl || getEngineConfig(settings, provider)?.baseUrl || '').trim();
   const providerConfig = getEngineConfig(settings, provider) || {};
   const model = String(payload?.model || providerConfig.model || '').trim();
   if (!model) {
-    throw new Error(`请先选择 ${provider === 'gemini' ? 'Gemini' : 'DeepSeek'} 模型`);
+    throw new Error(`请先选择 ${LLM_ENGINE_LABELS[provider] || provider} 模型`);
   }
 
   return { provider, apiKey, baseUrl, model };
@@ -421,6 +427,8 @@ async function handleTestModelProvider(payload) {
   const isGemini = provider === 'gemini';
   const url = isGemini
     ? buildGeminiGenerateContentUrl(baseUrl, model, apiKey)
+    : provider === 'sensenova'
+      ? buildSenseNovaChatCompletionsUrl(baseUrl)
     : buildDeepSeekChatCompletionsUrl(baseUrl);
   const headers = { 'Content-Type': 'application/json' };
   if (!isGemini) headers.Authorization = `Bearer ${apiKey}`;
@@ -439,7 +447,7 @@ async function handleTestModelProvider(payload) {
         stream: false,
         max_tokens: 1,
         temperature: 0,
-        thinking: { type: 'disabled' },
+        ...(provider === 'deepseek' ? { thinking: { type: 'disabled' } } : {}),
       };
 
   const resp = await fetch(url, {
@@ -461,6 +469,8 @@ async function handleFetchProviderModels(payload) {
   const { provider, apiKey, baseUrl } = await getProviderRequestConfig(payload);
   const url = provider === 'gemini'
     ? buildGeminiModelsUrl(baseUrl, apiKey)
+    : provider === 'sensenova'
+      ? buildSenseNovaModelsUrl(baseUrl)
     : buildDeepSeekModelsUrl(baseUrl);
   const headers = provider === 'gemini'
     ? {}
@@ -691,7 +701,7 @@ const messageHandlers = {
         model: payload.model
           || (engine === 'google'
             ? 'google-translate'
-            : (engine === 'gemini' ? settings.geminiConfig?.model : settings.deepseekConfig?.model))
+            : getEngineConfig(settings, engine)?.model)
           || 'unknown',
       };
       // v1.4.18: YouTube 字幕一支影片會分成多批翻譯，逐批寫入會變幾十筆。
@@ -756,23 +766,25 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 function normalizeLLMEngine(engine) {
-  return engine === 'gemini' ? 'gemini' : 'deepseek';
+  return engine === 'gemini' || engine === 'sensenova' ? engine : 'deepseek';
 }
 
 function getEngineApiKey(settings, engine) {
-  return engine === 'gemini'
-    ? (settings.geminiApiKey || '')
-    : (settings.deepseekApiKey || '');
+  if (engine === 'gemini') return settings.geminiApiKey || '';
+  if (engine === 'sensenova') return settings.sensenovaApiKey || '';
+  return settings.deepseekApiKey || '';
 }
 
 function getEngineConfig(settings, engine) {
-  return engine === 'gemini'
-    ? (settings.geminiConfig || {})
-    : (settings.deepseekConfig || {});
+  if (engine === 'gemini') return settings.geminiConfig || {};
+  if (engine === 'sensenova') return settings.sensenovaConfig || {};
+  return settings.deepseekConfig || {};
 }
 
 function getEngineConfigKey(engine) {
-  return engine === 'gemini' ? 'geminiConfig' : 'deepseekConfig';
+  if (engine === 'gemini') return 'geminiConfig';
+  if (engine === 'sensenova') return 'sensenovaConfig';
+  return 'deepseekConfig';
 }
 
 // pricingOverride：传入时（如 YouTube 独立计价）使用；null 则按当前模型查表
@@ -782,7 +794,7 @@ async function handleTranslate(payload, sender, providerOverrides = {}, pricingO
   const engine = normalizeLLMEngine(overrideEngine || payload?.engine || settings.primaryEngine || 'deepseek');
   const apiKey = getEngineApiKey(settings, engine);
   if (!apiKey) {
-    const label = engine === 'gemini' ? 'Gemini' : 'DeepSeek';
+    const label = LLM_ENGINE_LABELS[engine] || engine;
     throw new Error(`尚未设置 ${label} API Key，请至设置页填入。`);
   }
   const texts = payload.texts;
@@ -985,7 +997,7 @@ function modelRoleLabel(role) {
 }
 
 function normalizeModelRoutingRoute(raw, fallback) {
-  const engine = raw?.engine === 'gemini' || raw?.engine === 'deepseek'
+  const engine = raw?.engine === 'gemini' || raw?.engine === 'deepseek' || raw?.engine === 'sensenova'
     ? raw.engine
     : (fallback?.engine || 'deepseek');
   const fallbackModel = fallback.engine === engine ? fallback.model : '';
@@ -1001,9 +1013,7 @@ function resolveModelRoutes(settings) {
     settings.modelRouting?.primary,
     {
       engine: settings.primaryEngine || DEFAULT_SETTINGS.modelRouting.primary.engine,
-      model: settings.primaryEngine === 'gemini'
-        ? settings.geminiConfig?.model
-        : settings.deepseekConfig?.model,
+      model: getEngineConfig(settings, normalizeLLMEngine(settings.primaryEngine))?.model,
     },
   );
   const legacyBackup = normalizeModelRoutingRoute(settings.modelRouting?.backup, DEFAULT_SETTINGS.modelRouting.backup);
@@ -1033,7 +1043,7 @@ function selectionPresetForRole(settings, role) {
   if (!normalizedRole) return null;
   const route = resolveModelRoutes(settings).find(item => item.role === normalizedRole);
   if (!route) return null;
-  const engineLabel = route.engine === 'gemini' ? 'Gemini' : 'DeepSeek';
+  const engineLabel = LLM_ENGINE_LABELS[route.engine] || route.engine;
   const roleLabel = modelRoleLabel(normalizedRole);
   return {
     slot: normalizedRole,
@@ -1289,7 +1299,7 @@ async function handleExtractGlossary(payload, sender) {
   const engine = normalizeLLMEngine(settings.primaryEngine || 'deepseek');
   const apiKey = getEngineApiKey(settings, engine);
   if (!apiKey) {
-    const label = engine === 'gemini' ? 'Gemini' : 'DeepSeek';
+    const label = LLM_ENGINE_LABELS[engine] || engine;
     throw new Error(`尚未设置 ${label} API Key，请至设置页填入。`);
   }
   const { compressedText, inputHash } = payload;
@@ -1324,9 +1334,7 @@ async function handleExtractGlossary(payload, sender) {
 
   // 5. 累計使用量統計
   if (usage.inputTokens > 0 || usage.outputTokens > 0) {
-    const glossaryModel = engine === 'gemini'
-      ? settings.geminiConfig?.model
-      : settings.deepseekConfig?.model;
+    const glossaryModel = getEngineConfig(settings, engine)?.model;
     const pricing = getPricingForModel(glossaryModel, settings.usdCnyRate) || settings.pricing;
     const billedInput = computeBilledInputTokens(usage.inputTokens, usage.cachedTokens || 0, pricing);
     const billedCost = computeBilledCostUSD(

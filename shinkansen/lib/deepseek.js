@@ -5,23 +5,59 @@ import { debugLog } from './logger.js';
 import { DELIMITER, packChunks, buildEffectiveSystemInstruction } from './gemini.js';
 
 export const DEFAULT_DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
+export const DEFAULT_SENSENOVA_BASE_URL = 'https://token.sensenova.cn/v1';
 const MAX_BACKOFF_MS = 8000;
 const DEFAULT_FETCH_TIMEOUT_MS = 85_000;
 const SEQ_MARKER_RE = /^«\d+»\s*/;
 
-function normalizeDeepSeekBaseUrl(baseUrl) {
-  const raw = String(baseUrl || '').trim() || DEFAULT_DEEPSEEK_BASE_URL;
+function providerFromSettings(settings) {
+  return settings?.primaryEngine === 'sensenova' ? 'sensenova' : 'deepseek';
+}
+
+function providerLabel(provider) {
+  return provider === 'sensenova' ? 'SenseNova' : 'DeepSeek';
+}
+
+function providerDefaultBaseUrl(provider) {
+  return provider === 'sensenova' ? DEFAULT_SENSENOVA_BASE_URL : DEFAULT_DEEPSEEK_BASE_URL;
+}
+
+function getOpenAICompatibleConfig(settings) {
+  return providerFromSettings(settings) === 'sensenova'
+    ? (settings?.sensenovaConfig || {})
+    : (settings?.deepseekConfig || {});
+}
+
+function getOpenAICompatibleApiKey(settings) {
+  return providerFromSettings(settings) === 'sensenova'
+    ? (settings?.sensenovaApiKey || '')
+    : (settings?.deepseekApiKey || settings?.apiKey || '');
+}
+
+function normalizeOpenAICompatibleBaseUrl(baseUrl, provider = 'deepseek') {
+  const raw = String(baseUrl || '').trim() || providerDefaultBaseUrl(provider);
   return raw.replace(/\/+$/, '');
 }
 
 export function buildDeepSeekChatCompletionsUrl(baseUrl) {
-  const normalized = normalizeDeepSeekBaseUrl(baseUrl);
+  const normalized = normalizeOpenAICompatibleBaseUrl(baseUrl, 'deepseek');
   if (/\/chat\/completions$/i.test(normalized)) return normalized;
   return `${normalized}/chat/completions`;
 }
 
 export function buildDeepSeekModelsUrl(baseUrl) {
-  const normalized = normalizeDeepSeekBaseUrl(baseUrl).replace(/\/chat\/completions$/i, '');
+  const normalized = normalizeOpenAICompatibleBaseUrl(baseUrl, 'deepseek').replace(/\/chat\/completions$/i, '');
+  return `${normalized}/models`;
+}
+
+export function buildSenseNovaChatCompletionsUrl(baseUrl) {
+  const normalized = normalizeOpenAICompatibleBaseUrl(baseUrl, 'sensenova');
+  if (/\/chat\/completions$/i.test(normalized)) return normalized;
+  return `${normalized}/chat/completions`;
+}
+
+export function buildSenseNovaModelsUrl(baseUrl) {
+  const normalized = normalizeOpenAICompatibleBaseUrl(baseUrl, 'sensenova').replace(/\/chat\/completions$/i, '');
   return `${normalized}/models`;
 }
 
@@ -29,13 +65,13 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-async function parseJsonResponse(resp) {
+async function parseJsonResponse(resp, provider = 'deepseek') {
   const raw = await resp.text();
   try {
     return raw ? JSON.parse(raw.trim()) : {};
   } catch (err) {
     const preview = raw.slice(0, 200);
-    throw new Error(`DeepSeek API 响应格式异常（非 JSON）：HTTP ${resp.status}。${preview ? '响应前 200 字符：' + preview : ''}`);
+    throw new Error(`${providerLabel(provider)} API 响应格式异常（非 JSON）：HTTP ${resp.status}。${preview ? '响应前 200 字符：' + preview : ''}`);
   }
 }
 
@@ -43,6 +79,7 @@ async function fetchWithRetry(body, apiKey, {
   maxRetries = 3,
   apiUrl = buildDeepSeekChatCompletionsUrl(),
   fetchTimeoutMs = DEFAULT_FETCH_TIMEOUT_MS,
+  provider = 'deepseek',
 } = {}) {
   let attempt = 0;
   const timeoutMs = Number.isFinite(Number(fetchTimeoutMs)) && Number(fetchTimeoutMs) > 0
@@ -65,12 +102,12 @@ async function fetchWithRetry(body, apiKey, {
       });
     } catch (err) {
       const isTimeout = err.name === 'AbortError';
-      await debugLog(isTimeout ? 'warn' : 'error', 'api', isTimeout ? 'deepseek fetch timeout' : 'deepseek fetch network error', {
+      await debugLog(isTimeout ? 'warn' : 'error', 'api', isTimeout ? `${provider} fetch timeout` : `${provider} fetch network error`, {
         error: err.message,
         attempt,
         fetchTimeoutMs: timeoutMs,
       });
-      if (isTimeout) throw new Error(`DeepSeek 请求超时（${timeoutMs}ms）。`);
+      if (isTimeout) throw new Error(`${providerLabel(provider)} 请求超时（${timeoutMs}ms）。`);
       if (attempt >= maxRetries) throw new Error('网络错误：' + err.message);
       await sleep(Math.min(MAX_BACKOFF_MS, 500 * Math.pow(2, attempt)));
       attempt += 1;
@@ -84,12 +121,12 @@ async function fetchWithRetry(body, apiKey, {
       try {
         bodyJson = await resp.clone().json();
       } catch { /* noop */ }
-      await debugLog('warn', 'api', `deepseek ${resp.status} retryable error`, {
+      await debugLog('warn', 'api', `${provider} ${resp.status} retryable error`, {
         status: resp.status,
         attempt,
         error: bodyJson?.error?.message,
       });
-      if (attempt >= maxRetries) return { resp, json: bodyJson || await parseJsonResponse(resp) };
+      if (attempt >= maxRetries) return { resp, json: bodyJson || await parseJsonResponse(resp, provider) };
 
       const retryAfterHeader = resp.headers.get('retry-after');
       const retryAfterSec = retryAfterHeader ? parseInt(retryAfterHeader, 10) : NaN;
@@ -101,7 +138,7 @@ async function fetchWithRetry(body, apiKey, {
       continue;
     }
 
-    return { resp, json: await parseJsonResponse(resp) };
+    return { resp, json: await parseJsonResponse(resp, provider) };
   }
 }
 
@@ -119,17 +156,20 @@ function normalizeReasoningEffort(effort) {
   return 'high';
 }
 
-function buildRequestBody({ model, messages, config, glossaryMode = false }) {
+function buildRequestBody({ model, messages, config, glossaryMode = false, provider = 'deepseek' }) {
   const thinking = glossaryMode ? 'disabled' : (config.thinking || 'disabled');
   const body = {
     model,
     messages,
     stream: false,
     max_tokens: Number(config.maxOutputTokens) || 8192,
-    thinking: { type: thinking === 'enabled' ? 'enabled' : 'disabled' },
   };
 
-  if (thinking === 'enabled') {
+  if (provider === 'deepseek') {
+    body.thinking = { type: thinking === 'enabled' ? 'enabled' : 'disabled' };
+  }
+
+  if (provider === 'deepseek' && thinking === 'enabled') {
     body.reasoning_effort = normalizeReasoningEffort(config.reasoningEffort);
   } else {
     body.temperature = Number.isFinite(Number(config.temperature)) ? Number(config.temperature) : 1;
@@ -140,10 +180,12 @@ function buildRequestBody({ model, messages, config, glossaryMode = false }) {
 }
 
 export async function extractDeepSeekGlossary(compressedText, settings) {
-  const { deepseekConfig, glossary: glossaryConfig } = settings;
-  const apiKey = settings.deepseekApiKey || settings.apiKey;
-  const model = deepseekConfig?.model || 'deepseek-v4-flash';
-  const apiUrl = buildDeepSeekChatCompletionsUrl(deepseekConfig?.baseUrl);
+  const provider = providerFromSettings(settings);
+  const config = getOpenAICompatibleConfig(settings);
+  const { glossary: glossaryConfig } = settings;
+  const apiKey = getOpenAICompatibleApiKey(settings);
+  const model = config?.model || (provider === 'sensenova' ? 'sensenova-6.7-flash-lite' : 'deepseek-v4-flash');
+  const apiUrl = provider === 'sensenova' ? buildSenseNovaChatCompletionsUrl(config?.baseUrl) : buildDeepSeekChatCompletionsUrl(config?.baseUrl);
   const glossaryPrompt = glossaryConfig?.prompt || '';
   const maxTerms = glossaryConfig?.maxTerms ?? 200;
   const fetchTimeoutMs = glossaryConfig?.fetchTimeoutMs ?? 55_000;
@@ -151,19 +193,20 @@ export async function extractDeepSeekGlossary(compressedText, settings) {
   const body = buildRequestBody({
     model,
     config: {
-      ...deepseekConfig,
+      ...config,
       thinking: 'disabled',
       temperature: glossaryConfig?.temperature ?? 0.1,
-      maxOutputTokens: Math.max(deepseekConfig?.maxOutputTokens || 0, 4096),
+      maxOutputTokens: Math.max(config?.maxOutputTokens || 0, 4096),
     },
     glossaryMode: true,
+    provider,
     messages: [
       { role: 'system', content: glossaryPrompt },
       { role: 'user', content: compressedText },
     ],
   });
 
-  await debugLog('info', 'glossary', 'deepseek glossary extraction request', {
+  await debugLog('info', 'glossary', `${provider} glossary extraction request`, {
     model,
     chars: compressedText.length,
     fetchTimeoutMs,
@@ -185,11 +228,11 @@ export async function extractDeepSeekGlossary(compressedText, settings) {
       body: JSON.stringify(body),
       signal: controller.signal,
     });
-    json = await parseJsonResponse(resp);
+    json = await parseJsonResponse(resp, provider);
   } catch (err) {
     clearTimeout(abortTimer);
     const reason = err.name === 'AbortError' ? `fetch timeout (${fetchTimeoutMs}ms)` : 'network error';
-    await debugLog('error', 'glossary', `deepseek glossary extraction failed (${reason})`, {
+    await debugLog('error', 'glossary', `${provider} glossary extraction failed (${reason})`, {
       error: err.message,
       elapsed: Date.now() - t0,
     });
@@ -202,7 +245,7 @@ export async function extractDeepSeekGlossary(compressedText, settings) {
 
   if (!resp.ok) {
     const errMsg = json?.error?.message || `HTTP ${resp.status}`;
-    await debugLog('error', 'glossary', 'deepseek glossary extraction failed (API)', { status: resp.status, error: errMsg, elapsed: ms });
+    await debugLog('error', 'glossary', `${provider} glossary extraction failed (API)`, { status: resp.status, error: errMsg, elapsed: ms });
     return { glossary: [], usage, _diag: `API error ${resp.status}: ${errMsg}` };
   }
 
@@ -223,7 +266,7 @@ export async function extractDeepSeekGlossary(compressedText, settings) {
   try {
     parsed = JSON.parse(jsonStr);
   } catch (err) {
-    await debugLog('warn', 'glossary', 'deepseek glossary JSON parse failed', {
+    await debugLog('warn', 'glossary', `${provider} glossary JSON parse failed`, {
       error: err.message,
       preview: rawText.slice(0, 500),
     });
@@ -246,7 +289,7 @@ export async function extractDeepSeekGlossary(compressedText, settings) {
     .filter(e => e && typeof e.source === 'string' && typeof e.target === 'string' && e.source && e.target)
     .slice(0, maxTerms);
 
-  await debugLog('info', 'glossary', 'deepseek glossary extraction done', {
+  await debugLog('info', 'glossary', `${provider} glossary extraction done`, {
     totalEntries: entries.length,
     validTerms: glossary.length,
     elapsed: ms,
@@ -274,11 +317,11 @@ export async function translateDeepSeekBatch(texts, settings, glossary, fixedGlo
 }
 
 async function translateChunk(texts, settings, glossary, fixedGlossary) {
-  const { deepseekConfig } = settings;
-  const apiKey = settings.deepseekApiKey || settings.apiKey;
-  const config = deepseekConfig || {};
-  const model = config.model || 'deepseek-v4-flash';
-  const apiUrl = buildDeepSeekChatCompletionsUrl(config.baseUrl);
+  const provider = providerFromSettings(settings);
+  const apiKey = getOpenAICompatibleApiKey(settings);
+  const config = getOpenAICompatibleConfig(settings) || {};
+  const model = config.model || (provider === 'sensenova' ? 'sensenova-6.7-flash-lite' : 'deepseek-v4-flash');
+  const apiUrl = provider === 'sensenova' ? buildSenseNovaChatCompletionsUrl(config.baseUrl) : buildDeepSeekChatCompletionsUrl(config.baseUrl);
 
   const useSeqMarkers = texts.length > 1;
   const markedTexts = useSeqMarkers
@@ -296,15 +339,16 @@ async function translateChunk(texts, settings, glossary, fixedGlossary) {
   const body = buildRequestBody({
     model,
     config,
+    provider,
     messages: [
       { role: 'system', content: effectiveSystem },
       { role: 'user', content: joined },
     ],
   });
 
-  await debugLog('info', 'api', 'deepseek request', {
+  await debugLog('info', 'api', `${provider} request`, {
     model,
-    thinking: body.thinking?.type,
+    thinking: body.thinking?.type || null,
     reasoningEffort: body.reasoning_effort || null,
     segments: texts.length,
     chars: joined.length,
@@ -317,12 +361,13 @@ async function translateChunk(texts, settings, glossary, fixedGlossary) {
     maxRetries,
     apiUrl,
     fetchTimeoutMs: config.fetchTimeoutMs || DEFAULT_FETCH_TIMEOUT_MS,
+    provider,
   });
   const ms = Date.now() - t0;
 
   if (!resp.ok) {
     const msg = json?.error?.message || `HTTP ${resp.status}`;
-    await debugLog('error', 'api', 'deepseek error', { status: resp.status, elapsed: ms, error: msg });
+    await debugLog('error', 'api', `${provider} error`, { status: resp.status, elapsed: ms, error: msg });
     throw new Error(msg);
   }
 
@@ -330,12 +375,12 @@ async function translateChunk(texts, settings, glossary, fixedGlossary) {
   const text = message?.content || '';
   const finishReason = json?.choices?.[0]?.finish_reason || 'unknown';
   if (!text) {
-    await debugLog('error', 'api', 'deepseek empty response', { elapsed: ms, finishReason, choice: json?.choices?.[0] });
-    throw new Error(`DeepSeek 返回空内容（finish_reason: ${finishReason}）。`);
+    await debugLog('error', 'api', `${provider} empty response`, { elapsed: ms, finishReason, choice: json?.choices?.[0] });
+    throw new Error(`${providerLabel(provider)} 返回空内容（finish_reason: ${finishReason}）。`);
   }
 
   const chunkUsage = usageFromResponse(json);
-  await debugLog('info', 'api', 'deepseek response', {
+  await debugLog('info', 'api', `${provider} response`, {
     elapsed: ms,
     segments: texts.length,
     inputTokens: chunkUsage.inputTokens,
@@ -346,7 +391,7 @@ async function translateChunk(texts, settings, glossary, fixedGlossary) {
 
   const parts = text.split(DELIMITER).map(s => s.trim().replace(SEQ_MARKER_RE, ''));
   if (parts.length !== texts.length) {
-    await debugLog('warn', 'api', 'deepseek segment count mismatch — fallback to per-segment', {
+    await debugLog('warn', 'api', `${provider} segment count mismatch — fallback to per-segment`, {
       expected: texts.length,
       got: parts.length,
       elapsed: ms,
@@ -360,13 +405,13 @@ async function translateChunk(texts, settings, glossary, fixedGlossary) {
     for (let fi = 0; fi < texts.length; fi++) {
       const tSeg0 = Date.now();
       const r = await translateChunk([texts[fi]], settings, glossary, fixedGlossary);
-      await debugLog('info', 'api', `deepseek fallback segment ${fi + 1}/${texts.length}`, { elapsed: Date.now() - tSeg0 });
+      await debugLog('info', 'api', `${provider} fallback segment ${fi + 1}/${texts.length}`, { elapsed: Date.now() - tSeg0 });
       aligned.push(r.parts[0] || '');
       aggUsage.inputTokens += r.usage.inputTokens;
       aggUsage.outputTokens += r.usage.outputTokens;
       aggUsage.cachedTokens += r.usage.cachedTokens || 0;
     }
-    await debugLog('warn', 'api', 'deepseek fallback complete', {
+    await debugLog('warn', 'api', `${provider} fallback complete`, {
       segments: texts.length,
       fallbackElapsed: Date.now() - tFallback0,
       originalElapsed: ms,

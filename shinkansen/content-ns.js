@@ -92,10 +92,10 @@ if (window.__shinkansen_loaded) {
   ]);
 
   // 語意容器排除
-  SK.SEMANTIC_CONTAINER_EXCLUDE_TAGS = new Set(['FOOTER']);
+  SK.SEMANTIC_CONTAINER_EXCLUDE_TAGS = new Set([]);
 
   // ARIA role 排除
-  SK.EXCLUDE_ROLES = new Set(['banner', 'contentinfo', 'search', 'grid']);
+  SK.EXCLUDE_ROLES = new Set(['banner', 'search', 'grid']);
 
   // 豁免 isInteractiveWidgetContainer 檢查的標籤
   SK.WIDGET_CHECK_EXEMPT_TAGS = new Set([
