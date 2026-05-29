@@ -19,6 +19,14 @@
       <label for="auto">自动翻译指定网站</label>
       <input type="checkbox" id="auto">
     </div>
+    <div class="site-rule" id="site-rule" hidden>
+      <div class="site-rule-info">
+        <span class="site-rule-label">当前网站</span>
+        <span id="site-host" class="site-host"></span>
+        <span id="site-rule-status" class="site-rule-status"></span>
+      </div>
+      <button id="site-rule-btn" class="secondary compact" type="button">加入白名单</button>
+    </div>
 
     <!-- v1.2.12: 只在 YouTube 页面时显示 -->
     <div class="row" id="yt-subtitle-row" hidden>

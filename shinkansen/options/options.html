@@ -149,12 +149,17 @@
       </div>
     </section>
 
-    <section hidden>
-      <h2>域名规则</h2>
-      <label>
-        自动翻译网站（每行一个域名，进入时自动翻译）
-        <textarea id="whitelist" rows="4" placeholder="en.wikipedia.org&#10;medium.com"></textarea>
+    <section class="home-module whitelist-section">
+      <h2>自动翻译网站</h2>
+      <label class="switch">
+        <input type="checkbox" id="webAutoTranslate">
+        <span>启用白名单自动翻译</span>
       </label>
+      <label>
+        网站白名单
+        <textarea id="whitelist" rows="5" placeholder="en.wikipedia.org&#10;medium.com&#10;*.example.com"></textarea>
+      </label>
+      <small class="muted">每行一个域名，支持 *.example.com；只有总开关开启且域名命中时才会自动翻译。</small>
     </section>
 
     <section hidden>

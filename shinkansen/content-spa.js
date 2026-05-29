@@ -67,6 +67,8 @@
     STATE.translatedHTML.clear();
     STATE.cache.clear();
     STATE.translated = false;
+    STATE.stickyTranslate = false;
+    STATE.stickySlot = null;
     STATE._glossaryPromise = null;
     SK.safeRuntimeSendMessage?.({ type: 'CLEAR_BADGE' });
     SK.hideToast?.();
@@ -100,26 +102,9 @@
     const newUrl = location.href;
     if (newUrl === spaLastUrl) return;
     spaLastUrl = newUrl;
-    const wasSticky = STATE.stickyTranslate;
-    const prevSlot = STATE.stickySlot;  // v1.4.12: 記錄續翻用的 preset slot
     resetForSpaNavigation();
 
     await new Promise(r => setTimeout(r, SK.SPA_NAV_SETTLE_MS));
-
-    if (wasSticky) {
-      // v1.4.12: 上次若由 preset 快速鍵觸發就按同 slot 續翻，保留 engine+model；
-      // 舊路徑（例如 autoTranslate 白名單）stickySlot 為 null，fallback 舊行為
-      if (prevSlot != null && typeof SK.handleTranslatePreset === 'function') {
-        sendSpaLog('info', 'spa', 'SPA nav: sticky translate active, re-triggering preset', { url: location.href, slot: prevSlot });
-        SK.handleTranslatePreset(prevSlot);
-      } else if (typeof SK.translatePage === 'function') {
-        sendSpaLog('info', 'spa', 'SPA nav: sticky translate active, auto-translating (no preset slot)', { url: location.href });
-        SK.translatePage();
-      } else {
-        sendSpaLog('warn', 'spa', 'SPA nav: translatePage not ready, skipping sticky re-translate', { url: location.href });
-      }
-      return;
-    }
 
     try {
       const { autoTranslate = false } = await browser.storage.sync.get('autoTranslate');
@@ -129,7 +114,7 @@
           return;
         }
         sendSpaLog('info', 'spa', 'SPA nav: domain in auto-translate list, translating', { url: location.href });
-        SK.translatePage();
+        SK.translatePage({ label: '自动翻译' });
         return;
       }
     } catch (err) {
@@ -169,7 +154,7 @@
   spaUrlPollTimer = setInterval(() => {
     if (spaDisabled) return;
     if (location.href !== spaLastUrl) {
-      if (STATE.translated && !STATE.stickyTranslate && document.querySelector('[data-shinkansen-translated]')) {
+      if (STATE.translated && document.querySelector('[data-shinkansen-translated]')) {
         sendSpaLog('info', 'spa', 'URL changed while translated content present — scroll-based update, skipping reset', { newUrl: location.href, oldUrl: spaLastUrl });
         spaLastUrl = location.href;
         return;

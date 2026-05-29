@@ -367,7 +367,8 @@
     // v1.2.12: YouTube 頁面的 Option+S 翻譯頁面內容（說明、留言等），
     // 字幕翻譯改由 popup toggle 或 autoTranslate 設定控制，與快捷鍵無關。
     // v1.4.12: options.modelOverride / options.slot 由 preset 快速鍵注入，
-    // modelOverride 覆蓋對應引擎的 model，slot 用於 STICKY_SET。
+    // modelOverride 覆蓋對應引擎的 model。slot 僅用於本次手動 preset 選擇；
+    // v1.5.x 起網頁翻譯是一次性動作，不再把 slot 傳給後續 tab / SPA 導航。
     // v1.4.13: options.label 由 preset 傳入，在 loading toast 顯示讓使用者知道目前哪個 preset 在跑。
     const labelPrefix = options.label ? `[${options.label}] ` : '';
 
@@ -582,13 +583,9 @@
 
       STATE.translated = true;
       STATE.translatedBy = pageUsage.engine || options.engine || 'deepseek';
-      STATE.stickyTranslate = true;
-      STATE.stickySlot = options.slot ?? null;  // v1.4.12: 記錄 preset slot 供 SPA 續翻 + 跨 tab 繼承
+      STATE.stickyTranslate = false;
+      STATE.stickySlot = null;
       browser.runtime.sendMessage({ type: 'SET_BADGE_TRANSLATED' }).catch(() => {});
-      // v1.4.11 跨 tab sticky（v1.4.12 改存 preset slot）：opener 鏈中新開的 tab 繼承同 slot
-      if (options.slot != null) {
-        browser.runtime.sendMessage({ type: 'STICKY_SET', payload: { slot: options.slot } }).catch(() => {});
-      }
 
       if (!failures.length) {
         const totalTokens = pageUsage.inputTokens + pageUsage.outputTokens;
@@ -698,7 +695,7 @@
     STATE.stickyTranslate = false;
     STATE.stickySlot = null;    // v1.4.12
     browser.runtime.sendMessage({ type: 'CLEAR_BADGE' }).catch(() => {});
-    // v1.4.11: 清除跨 tab sticky（只影響當前 tab，不影響樹中其他 tab）
+    // 清除舊版 sticky session，避免升級後殘留狀態。
     browser.runtime.sendMessage({ type: 'STICKY_CLEAR' }).catch(() => {});
     SK.showToast('success', '已还原原文', { progress: 1, autoHideMs: 2000 });
   }
@@ -778,7 +775,7 @@
 
   // ─── v1.4.0: Google Translate 翻譯整頁 ──────────────────────
   SK.translatePageGoogle = async function translatePageGoogle(gtOptions = {}) {
-    // v1.4.12: gtOptions.slot 由 preset 快速鍵注入，供 STICKY_SET
+    // v1.4.12: gtOptions.slot 由 preset 快速鍵注入，僅代表本次手動 preset。
     // v1.4.13: gtOptions.label 顯示於 loading toast
     const labelPrefix = gtOptions.label ? `[${gtOptions.label}] ` : '';
     // 若同一引擎已翻譯 → 還原（toggle）
@@ -866,13 +863,9 @@
 
       STATE.translated = true;
       STATE.translatedBy = 'google';  // v1.4.0
-      STATE.stickyTranslate = true;
-      STATE.stickySlot = gtOptions.slot ?? null;  // v1.4.12
+      STATE.stickyTranslate = false;
+      STATE.stickySlot = null;
       browser.runtime.sendMessage({ type: 'SET_BADGE_TRANSLATED' }).catch(() => {});
-      // v1.4.11 跨 tab sticky（v1.4.12 改存 preset slot）：opener 鏈中新開的 tab 繼承同 slot
-      if (gtOptions.slot != null) {
-        browser.runtime.sendMessage({ type: 'STICKY_SET', payload: { slot: gtOptions.slot } }).catch(() => {});
-      }
 
       if (!failures.length) {
         const successMsg = truncatedCount > 0
@@ -949,13 +942,13 @@
     // 閒置：讀 preset 定義。若 storage 還沒寫入（例如從 v1.4.11 升級第一次按快捷鍵）
     // 就 fallback 到 SK.DEFAULT_PRESETS，避免「按鍵無反應」。
     let presets = SK.DEFAULT_PRESETS;
-    let modelRouting = null;
+    let modelRouting = SK.DEFAULT_MODEL_ROUTING || null;
     try {
       const { translatePresets, modelRouting: savedModelRouting } = await browser.storage.sync.get(['translatePresets', 'modelRouting']);
       if (Array.isArray(translatePresets) && translatePresets.length > 0) {
         presets = translatePresets;
       }
-      modelRouting = savedModelRouting || null;
+      modelRouting = savedModelRouting || modelRouting;
     } catch { /* 讀取失敗沿用 DEFAULT_PRESETS */ }
     const preset = presets.find(p => p.slot === slot);
     if (!preset) {
@@ -988,7 +981,7 @@
       });
     }
   }
-  // 掛到 SK 讓 content-spa.js（SPA 導航續翻）也能呼叫
+  // 掛到 SK 讓 command / message / 測試共用同一 preset 入口
   SK.handleTranslatePreset = handleTranslatePreset;
 
   browser.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -1182,27 +1175,15 @@
         return; // YouTube 頁面不走一般 auto-translate
       }
 
-      // v1.4.18: 只有 reload 清 sticky——使用者按 reload 才是「我想要新鮮狀態」訊號。
-      // 瀏覽器前進後退（back_forward）是歷史切換，應延續既有 sticky：使用者在 A 翻譯
-      // 後點連結到 B 會自動翻譯，按返回鍵回 A 同樣該自動翻譯（一致的「翻譯會跟著我的
-      // 瀏覽上下文」心智模型）。v1.4.12–v1.4.17 曾一併把 back_forward 歸類成「放棄翻譯」
-      // 造成返回頁面顯示英文，v1.4.18 分開處理。
-      // （新 tab 開啟的 navigation.type 為 'navigate'，仍走下方 STICKY_QUERY 繼承 opener）
+      // 手動網頁翻譯只作用於當前頁。後續頁面是否自動翻譯，只由
+      // autoTranslate + domainRules.whitelist 決定。reload 時順手清掉舊版 session sticky。
       let navType = null;
       try {
         navType = performance.getEntriesByType('navigation')?.[0]?.type || null;
       } catch { /* 舊環境不支援，視為 navigate */ }
       if (navType === 'reload') {
         await browser.runtime.sendMessage({ type: 'STICKY_CLEAR' }).catch(() => {});
-        SK.sendLog('info', 'system', 'page reload, sticky cleared', { navType, url: location.href });
-      } else {
-        // v1.4.11 跨 tab sticky（v1.4.12 改傳 preset slot）：opener tab 的 preset 延用到此 tab
-        const stickyResp = await browser.runtime.sendMessage({ type: 'STICKY_QUERY' }).catch(() => null);
-        if (stickyResp?.shouldTranslate && stickyResp.slot != null) {
-          SK.sendLog('info', 'system', 'sticky translate inherited from opener tab, triggering preset', { slot: stickyResp.slot, url: location.href });
-          handleTranslatePreset(Number(stickyResp.slot));
-          return;
-        }
+        SK.sendLog('info', 'system', 'page reload, legacy sticky cleared', { navType, url: location.href });
       }
 
       const { autoTranslate = false } = await browser.storage.sync.get('autoTranslate');

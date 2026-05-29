@@ -314,61 +314,17 @@ browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
   }
 });
 
-// ─── v1.4.11 跨 tab sticky 翻譯（v1.4.12 改存 preset slot） ──────────
-// 使用者在 tab A 按任一 preset 快速鍵翻譯後，從 A 點連結開到 tab B 會自動翻譯，
-// 跟著 openerTabId 樹傳遞。跳到無 opener 的新 tab（手動打網址 / bookmark）不繼承。
-// 每個 tab 記錄自己當時用的 preset slot（1/2/3），新 tab 繼承相同 slot——
-// 尊重使用者當時按的引擎+模型（DeepSeek / Gemini / Google MT 各自繼承）。
-// 按任意 preset 快速鍵在已翻譯狀態 → restorePage → STICKY_CLEAR 只清當前 tab。
-// 持久化於 chrome.storage.session，service worker 休眠重啟後仍保留。
-
-const stickyTabs = new Map(); // tabId → slot (number)
-let _stickyHydrated = false;
-
-async function hydrateStickyTabs() {
-  if (_stickyHydrated) return;
-  _stickyHydrated = true;
+// ─── Legacy sticky cleanup ──────────────────────────────
+// v1.4.x 曾把一次手動翻譯沿 opener tab 樹傳遞到後續頁面。現行語意是：
+// 手動網頁翻譯只執行一次；後續頁面只有在 autoTranslate + domain whitelist 命中時才自動翻譯。
+async function clearLegacyStickyTabs() {
   try {
-    const { stickyTabs: saved } = await browser.storage.session.get('stickyTabs');
-    if (saved && typeof saved === 'object') {
-      for (const [tabId, slot] of Object.entries(saved)) {
-        // v1.4.12 前的舊值是 'gemini'/'google' 字串，重啟後忽略舊格式避免誤觸發
-        if (typeof slot === 'number') stickyTabs.set(Number(tabId), slot);
-      }
-    }
+    await browser.storage.session.remove('stickyTabs');
   } catch (err) {
-    debugLog('warn', 'system', 'hydrateStickyTabs failed', { error: err.message });
+    debugLog('warn', 'system', 'clearLegacyStickyTabs failed', { error: err.message });
   }
 }
-
-async function persistStickyTabs() {
-  try {
-    const obj = {};
-    stickyTabs.forEach((slot, tabId) => { obj[tabId] = slot; });
-    await browser.storage.session.set({ stickyTabs: obj });
-  } catch (err) {
-    debugLog('warn', 'system', 'persistStickyTabs failed', { error: err.message });
-  }
-}
-
-browser.tabs.onCreated.addListener(async (tab) => {
-  await hydrateStickyTabs();
-  const openerId = tab.openerTabId;
-  if (openerId == null) return;
-  const slot = stickyTabs.get(openerId);
-  if (slot == null) return;
-  stickyTabs.set(tab.id, slot);
-  await persistStickyTabs();
-  debugLog('info', 'system', 'sticky inherited from opener', {
-    newTabId: tab.id, openerTabId: openerId, slot,
-  });
-});
-
-browser.tabs.onRemoved.addListener(async (tabId) => {
-  if (!stickyTabs.has(tabId)) return;
-  stickyTabs.delete(tabId);
-  await persistStickyTabs();
-});
+clearLegacyStickyTabs();
 
 function normalizeProviderModelList(provider, json) {
   const rawModels = provider === 'gemini'
@@ -577,38 +533,26 @@ const messageHandlers = {
     async: true,
     handler: (_, sender) => clearTranslatedBadge(sender?.tab?.id),
   },
-  // v1.4.11 跨 tab sticky 翻譯（v1.4.12 起 value = preset slot number）
+  // Legacy sticky messages remain as no-op compatibility for content scripts
+  // that were injected before an extension update.
   STICKY_QUERY: {
     async: true,
-    handler: async (_, sender) => {
-      await hydrateStickyTabs();
-      const tabId = sender?.tab?.id;
-      if (tabId == null) return { ok: true, shouldTranslate: false };
-      const slot = stickyTabs.get(tabId);
-      return { ok: true, shouldTranslate: slot != null, slot: slot ?? null };
+    handler: async () => {
+      await clearLegacyStickyTabs();
+      return { ok: true, shouldTranslate: false, slot: null };
     },
   },
   STICKY_SET: {
     async: true,
-    handler: async (payload, sender) => {
-      await hydrateStickyTabs();
-      const tabId = sender?.tab?.id;
-      if (tabId == null) return { ok: false, error: 'no tab id' };
-      const slot = Number(payload?.slot);
-      if (!Number.isInteger(slot) || slot < 1) return { ok: false, error: 'invalid slot' };
-      stickyTabs.set(tabId, slot);
-      await persistStickyTabs();
+    handler: async () => {
+      await clearLegacyStickyTabs();
       return { ok: true };
     },
   },
   STICKY_CLEAR: {
     async: true,
-    handler: async (_, sender) => {
-      await hydrateStickyTabs();
-      const tabId = sender?.tab?.id;
-      if (tabId == null) return { ok: false };
-      stickyTabs.delete(tabId);
-      await persistStickyTabs();
+    handler: async () => {
+      await clearLegacyStickyTabs();
       return { ok: true };
     },
   },

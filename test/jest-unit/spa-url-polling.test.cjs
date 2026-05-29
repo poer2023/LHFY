@@ -15,8 +15,8 @@
  *
  * 這組測試驗證 URL 輪詢在各種情境下的行為：
  *   1. 基本偵測：URL 變了 → 觸發 handleSpaNavigation
- *   2. 捲動跳過：已翻譯 + 有翻譯節點 + 非 sticky → 視為捲動更新，不重設
- *   3. Sticky 覆蓋：sticky 模式下不跳過，即使有翻譯節點也觸發導航
+ *   2. 捲動跳過：已翻譯 + 有翻譯節點 → 視為捲動更新，不重設
+ *   3. Legacy sticky 不再覆蓋捲動跳過：手動翻譯仍是一次性動作
  */
 
 const { createEnv, waitForCondition } = require('./helpers/create-env.cjs');
@@ -49,7 +49,7 @@ describe('v1.0.11: SPA URL 輪詢偵測', () => {
     expect(env.shinkansen.getState().translated).toBe(false);
   });
 
-  test('已翻譯 + 有翻譯節點 + 非 sticky → URL 變化視為捲動更新，不重設', async () => {
+  test('已翻譯 + 有翻譯節點 → URL 變化視為捲動更新，不重設', async () => {
     env = createEnv({ url: 'https://engadget.com/2026/04/article-1' });
 
     // 模擬：頁面已翻譯，且 DOM 裡有標記過的翻譯節點
@@ -68,7 +68,7 @@ describe('v1.0.11: SPA URL 輪詢偵測', () => {
     // 等輪詢觸發（500ms + buffer）
     await new Promise(r => setTimeout(r, 700));
 
-    // URL 輪詢偵測到變化，但因為 translated=true + 有翻譯節點 + 非 sticky，
+    // URL 輪詢偵測到變化，但因為 translated=true + 有翻譯節點，
     // 判定為捲動型 URL 更新，只靜默同步 spaLastUrl，不呼叫 handleSpaNavigation。
     // 證據：不會發出 CLEAR_BADGE
     const clearBadgeCalls = env.chrome.runtime.sendMessage.mock.calls.filter(
@@ -80,10 +80,10 @@ describe('v1.0.11: SPA URL 輪詢偵測', () => {
     expect(env.shinkansen.getState().translated).toBe(true);
   });
 
-  test('已翻譯 + 有翻譯節點 + sticky → URL 變化仍觸發導航', async () => {
+  test('已翻譯 + 有翻譯節點 + legacy sticky → 仍視為捲動更新，不重設', async () => {
     env = createEnv({ url: 'https://mail.google.com/mail/u/0/#inbox' });
 
-    // 模擬：已翻譯 + sticky 模式開啟（Gmail 場景）
+    // 模擬舊版殘留 sticky 狀態。現行語意下它不應讓後續 URL 變化自動續翻。
     env.shinkansen.setTestState({ translated: true, stickyTranslate: true });
     const p = env.document.createElement('p');
     p.setAttribute('data-shinkansen-translated', 'true');
@@ -95,13 +95,12 @@ describe('v1.0.11: SPA URL 輪詢偵測', () => {
     // 靜默改變 URL（模擬 Gmail hash-based 導航被 URL 輪詢偵測到）
     env.setUrl('https://mail.google.com/mail/u/0/#inbox/FMfcgzQXKzgf');
 
-    // 輪詢等待 translated 被清掉（證明 resetForSpaNavigation 跑了，
-    // 代表 sticky 覆蓋了捲動跳過邏輯）
-    const resetHappened = await waitForCondition(
-      () => env.shinkansen.getState().translated === false,
-      { timeout: 2000 }
+    await new Promise(r => setTimeout(r, 700));
+
+    const clearBadgeCalls = env.chrome.runtime.sendMessage.mock.calls.filter(
+      ([msg]) => msg && msg.type === 'CLEAR_BADGE'
     );
-    expect(resetHappened).toBe(true);
-    expect(env.shinkansen.getState().translated).toBe(false);
+    expect(clearBadgeCalls.length).toBe(0);
+    expect(env.shinkansen.getState().translated).toBe(true);
   });
 });

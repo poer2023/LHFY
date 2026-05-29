@@ -139,11 +139,34 @@ const FIELD_LABELS = {
   ytDebugToast: '字幕实时状态面板',
   ytOnTheFly: 'On-the-fly 备用翻译',
   debugLog: 'DevTools Console Log',
+  webAutoTranslate: '自动翻译网站开关',
+  whitelist: '自动翻译网站白名单',
 };
 let dirtyBaseline = null;
 let currentDirtyFields = [];
 let providerModelCatalog = { deepseek: [], sensenova: [], gemini: [] };
 let modelRoutes = [];
+
+function normalizeDomainPattern(value) {
+  let pattern = String(value || '').trim().toLowerCase();
+  if (!pattern) return '';
+  pattern = pattern.replace(/^https?:\/\//, '');
+  pattern = pattern.split('/')[0];
+  pattern = pattern.split(':')[0];
+  return pattern;
+}
+
+function readWhitelistInput() {
+  const seen = new Set();
+  const whitelist = [];
+  for (const line of $('whitelist').value.split('\n')) {
+    const pattern = normalizeDomainPattern(line);
+    if (!pattern || seen.has(pattern)) continue;
+    seen.add(pattern);
+    whitelist.push(pattern);
+  }
+  return whitelist;
+}
 
 function parseModelChoice(value, fallback = { engine: 'deepseek', model: 'deepseek-v4-flash' }) {
   const [engineRaw, ...modelParts] = String(value || '').split(MODEL_CHOICE_SEPARATOR);
@@ -1164,6 +1187,7 @@ async function load() {
   renderPriceSensitiveText();
   setMainPricingInputsFromUSD(s.pricing);
   syncPricingDisplayCurrency();
+  $('webAutoTranslate').checked = !!s.autoTranslate;
   $('whitelist').value = (s.domainRules.whitelist || []).join('\n');
   $('debugLog').checked = s.debugLog;
 
@@ -1380,8 +1404,9 @@ async function save() {
     currencyDisplay: getCurrencyDisplaySetting(),
     usdCnyRate: getUsdCnyRateSetting(),
     domainRules: {
-      whitelist: $('whitelist').value.split('\n').map(s => s.trim()).filter(Boolean),
+      whitelist: readWhitelistInput(),
     },
+    autoTranslate: $('webAutoTranslate').checked,
     debugLog: $('debugLog').checked,
     tier: $('tier').value,
     safetyMargin: Number($('safetyMargin').value) / 100,

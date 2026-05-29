@@ -2,8 +2,8 @@
 //
 // 驗證 content.js 的 `handleTranslatePreset(slot)`：
 //   行為 (a) 閒置：依 preset 的 engine + model 啟動翻譯
-//              - slot 1: Gemini Flash Lite (gemini-3.1-flash-lite-preview)
-//              - slot 2: Gemini Flash (gemini-3-flash-preview)
+//              - slot 1: backup1 route
+//              - slot 2: primary route
 //              - slot 3: Google Translate (no modelOverride)
 //   行為 (b) 翻譯中：呼叫任一 slot 都 abort（`STATE.abortController.abort()`）
 //   行為 (c) 已翻譯：呼叫任一 slot 都 restorePage（`STATE.translated` 翻 false）
@@ -48,7 +48,7 @@ async function setupEvaluatorAndStubs(page) {
   return { evaluate };
 }
 
-test('preset-hotkey-behavior: idle + slot 1 → translatePage(Gemini Flash Lite) 呼叫，translatePageGoogle 不呼叫', async ({
+test('preset-hotkey-behavior: idle + slot 1 → translatePage(backup1 route) 呼叫，translatePageGoogle 不呼叫', async ({
   context,
   localServer,
 }) => {
@@ -69,13 +69,14 @@ test('preset-hotkey-behavior: idle + slot 1 → translatePage(Gemini Flash Lite)
   expect(tp.length, `translatePage 應被呼叫 1 次，實際 ${tp.length}`).toBe(1);
   expect(tpg.length, `translatePageGoogle 不應被呼叫，實際 ${tpg.length}`).toBe(0);
   expect(tp[0].slot).toBe(1);
-  expect(tp[0].modelOverride).toBe('gemini-3.1-flash-lite-preview');
-  expect(tp[0].label).toBe('Flash Lite');
+  expect(tp[0].engine).toBe('gemini');
+  expect(tp[0].modelOverride).toBe('gemini-3-flash-preview');
+  expect(tp[0].label).toBe('备用 1');
 
   await page.close();
 });
 
-test('preset-hotkey-behavior: idle + slot 2 → translatePage(Gemini Flash)', async ({
+test('preset-hotkey-behavior: idle + slot 2 → translatePage(primary route)', async ({
   context,
   localServer,
 }) => {
@@ -94,8 +95,9 @@ test('preset-hotkey-behavior: idle + slot 2 → translatePage(Gemini Flash)', as
   expect(tp.length).toBe(1);
   expect(tpg.length).toBe(0);
   expect(tp[0].slot).toBe(2);
-  expect(tp[0].modelOverride).toBe('gemini-3-flash-preview');
-  expect(tp[0].label).toBe('Flash');
+  expect(tp[0].engine).toBe('deepseek');
+  expect(tp[0].modelOverride).toBe('deepseek-v4-flash');
+  expect(tp[0].label).toBe('主模型');
 
   await page.close();
 });

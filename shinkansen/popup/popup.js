@@ -12,6 +12,89 @@ import {
 const $ = (id) => document.getElementById(id);
 const statusEl = $('status');
 
+function normalizeWhitelist(list) {
+  const seen = new Set();
+  const out = [];
+  for (const item of Array.isArray(list) ? list : []) {
+    const value = normalizeDomainPattern(item);
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    out.push(value);
+  }
+  return out;
+}
+
+function normalizeDomainPattern(value) {
+  let pattern = String(value || '').trim().toLowerCase();
+  if (!pattern) return '';
+  pattern = pattern.replace(/^https?:\/\//, '');
+  pattern = pattern.split('/')[0];
+  pattern = pattern.split(':')[0];
+  return pattern;
+}
+
+function getHttpHostname(url) {
+  try {
+    const parsed = new URL(url || '');
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return parsed.hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function patternMatchesHostname(pattern, hostname) {
+  if (!pattern || !hostname) return false;
+  if (pattern.startsWith('*.')) {
+    const root = pattern.slice(2);
+    return hostname === root || hostname.endsWith(`.${root}`);
+  }
+  return hostname === pattern;
+}
+
+function findWhitelistMatch(hostname, whitelist) {
+  return whitelist.find(pattern => pattern === hostname)
+    || whitelist.find(pattern => patternMatchesHostname(pattern, hostname))
+    || null;
+}
+
+async function getActiveHttpHostname() {
+  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+  return getHttpHostname(tab?.url || '');
+}
+
+async function refreshSiteRule() {
+  const host = await getActiveHttpHostname();
+  const container = $('site-rule');
+  const button = $('site-rule-btn');
+  if (!host) {
+    container.hidden = false;
+    $('site-host').textContent = '不可加入';
+    $('site-rule-status').textContent = '仅支持网页';
+    button.hidden = true;
+    button.dataset.host = '';
+    button.dataset.match = '';
+    return;
+  }
+
+  const [{ domainRules = {} }, { autoTranslate = false }] = await Promise.all([
+    browser.storage.sync.get('domainRules'),
+    browser.storage.sync.get('autoTranslate'),
+  ]);
+  const whitelist = normalizeWhitelist(domainRules.whitelist);
+  const matchedPattern = findWhitelistMatch(host, whitelist);
+
+  container.hidden = false;
+  button.hidden = false;
+  $('site-host').textContent = host;
+  $('site-rule-status').textContent = matchedPattern
+    ? (autoTranslate ? `已匹配 ${matchedPattern}` : `已匹配 ${matchedPattern}，总开关关闭`)
+    : '未加入白名单';
+  button.textContent = matchedPattern ? '移出白名单' : '加入白名单';
+  button.dataset.host = host;
+  button.dataset.match = matchedPattern || '';
+}
+
 async function refreshUsageInfo() {
   try {
     const [resp, currencySettings] = await Promise.all([
@@ -142,6 +225,7 @@ async function init() {
   refreshCacheInfo();
   refreshUsageInfo();
   refreshTranslateButton();
+  refreshSiteRule();
 }
 
 $('translate-btn').addEventListener('click', async () => {
@@ -161,6 +245,27 @@ $('translate-btn').addEventListener('click', async () => {
 
 $('auto').addEventListener('change', async (e) => {
   await browser.storage.sync.set({ autoTranslate: e.target.checked });
+  refreshSiteRule();
+});
+
+$('site-rule-btn').addEventListener('click', async () => {
+  const host = $('site-rule-btn').dataset.host || await getActiveHttpHostname();
+  if (!host) return;
+  const { domainRules = {} } = await browser.storage.sync.get('domainRules');
+  const whitelist = normalizeWhitelist(domainRules.whitelist);
+  const matchedPattern = $('site-rule-btn').dataset.match || findWhitelistMatch(host, whitelist);
+  let nextWhitelist;
+  if (matchedPattern) {
+    nextWhitelist = whitelist.filter(pattern => pattern !== matchedPattern);
+  } else {
+    nextWhitelist = [...whitelist, host];
+    await browser.storage.sync.set({ autoTranslate: true });
+    $('auto').checked = true;
+  }
+  await browser.storage.sync.set({ domainRules: { ...domainRules, whitelist: nextWhitelist } });
+  statusEl.textContent = matchedPattern ? '状态：已移出自动翻译白名单' : '状态：已加入自动翻译白名单';
+  statusEl.style.color = '#166534';
+  refreshSiteRule();
 });
 
 // v0.73: 術語表一致化開關 — 寫入 browser.storage.sync 的 glossary.enabled

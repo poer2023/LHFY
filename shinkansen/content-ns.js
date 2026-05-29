@@ -30,10 +30,10 @@ if (window.__shinkansen_loaded) {
     originalHTML: new Map(), // el → originalHTML
     // v1.0.14: 儲存翻譯後的 innerHTML，用於偵測框架覆寫並重新套用。
     translatedHTML: new Map(), // el → translatedHTML
-    // v1.0.23: 續翻模式
+    // Legacy flags kept for restore/test compatibility. Webpage translation is one-shot;
+    // SPA/new-tab auto-translate is controlled only by autoTranslate + domain whitelist.
     stickyTranslate: false,
-    // v1.4.12: 記錄本次翻譯使用的 preset slot（1/2/3），供 SPA 導航續翻 + 跨 tab sticky 用。
-    // null = 非 preset 觸發（例如 autoTranslate 白名單、popup 按鈕舊路徑）。
+    // null = no active legacy sticky slot.
     stickySlot: null,
   };
 
@@ -45,6 +45,14 @@ if (window.__shinkansen_loaded) {
     { slot: 2, role: 'primary', label: '主模型' },
     { slot: 3, engine: 'google', model: null, label: 'Google MT' },
   ];
+  SK.DEFAULT_MODEL_ROUTING = {
+    primary: { engine: 'deepseek', model: 'deepseek-v4-flash' },
+    backup: { engine: 'gemini', model: 'gemini-3-flash-preview' },
+    routes: [
+      { role: 'primary', engine: 'deepseek', model: 'deepseek-v4-flash' },
+      { role: 'backup1', engine: 'gemini', model: 'gemini-3-flash-preview' },
+    ],
+  };
 
   // ─── v0.88: 統一 Log 系統 ─────────────────────────────
   SK.safeRuntimeSendMessage = function safeRuntimeSendMessage(message) {

@@ -2,12 +2,12 @@
 
 > 一款專注於網頁翻譯的 Chrome Extension，作為 Immersive Translation 的輕量相容品。
 
-- 文件版本：v1.0
+- 文件版本：v1.1
 - 建立日期：2026-04-08
-- 最后更新：2026-04-24（v1.0.0）
+- 最后更新：2026-05-29（v1.0.1）
 - 目標平台：Chrome（Manifest V3）
 - 作業系統：macOS 26
-- 目前 Extension 版本：1.0.0
+- 目前 Extension 版本：1.0.1
 
 ---
 
@@ -23,7 +23,9 @@
 
 ## 1. 專案目標
 
-LHFY 是一款 Chrome 扩展，将英文（或其他外语）网页翻译成简体中文，帮助用户流畅阅读外语内容。
+LHFY 是一款个人自用 Chrome 扩展，目标是把外语网页、YouTube 英文字幕、繁体中文内容翻译成自然的简体中文，同时尽量保留原页面排版和交互。
+
+本项目不追求成为通用语言学习平台，也不追求覆盖所有翻译服务。核心方向是：**简体中文阅读效率、术语一致性、页面结构保真、YouTube 字幕低延迟、可控的模型成本与限流**。
 
 授權：Elastic License 2.0 (ELv2)。允許查看、學習、修改與個人使用；禁止將本軟體（含改寫版本）作為託管或受管理的服務提供給第三方。完整條款見專案根目錄 `LICENSE`。
 
@@ -31,22 +33,26 @@ LHFY 是一款 Chrome 扩展，将英文（或其他外语）网页翻译成简�
 
 ## 2. 功能範圍
 
-### 2.1 已实现（v1.0.0 为止）
+### 2.1 已实现（v1.0.1 为止）
 
 此个人自用版不再维护原项目的发布历史与更新记录。
 
 | 功能區塊 | 狀態 | 簡述 |
 |---------|------|------|
-| 網頁翻譯 | ✅ | Option+S（Gemini）/ Option+G（Google Translate）切換；單語覆蓋顯示；漸進分批注入；還原原文 |
+| 網頁翻譯 | ✅ | Alt+A / Alt+S / Alt+D 三组 preset；DeepSeek / Gemini / SenseNova / Google Translate；單語覆蓋顯示；漸進分批注入；再次触发还原原文 |
 | YouTube 字幕翻譯 | ✅ | XHR 預翻 + on-the-fly 備援；時間視窗批次；seek/rate 補償；字幕框展開置中；SPA 導航自動重啟 |
-| SPA 支援 | ✅ | History API 攔截 + URL 輪詢；MutationObserver rescan；Content Guard；stickyTranslate 續翻 |
+| SPA 支援 | ✅ | History API 攔截 + URL 輪詢；MutationObserver rescan；Content Guard；白名單自動翻譯 |
 | 段落偵測 | ✅ | walker + mixed-content fragment；PRE 條件排除；leaf DIV / grid cell 補抓；nav 放行 |
 | 佔位符序列化 | ✅ | 配對型 ⟦N⟧…⟦/N⟧ + 原子型 ⟦*N⟧；媒體保留；含圖連結重建 |
 | 並行翻譯 + Rate Limiter | ✅ | 三維滑動視窗（RPM/TPM/RPD）；Priority Queue；429 退避；concurrency pool |
-| 自動術語擷取 | ✅ | Gemini 預翻前擷取專有名詞；長度三級策略；術語快取（`gloss_` prefix） |
+| 模型路由 | ✅ | 主模型 + 多个备用模型；网页 preset、划词翻译、输入框翻译可复用同一套路由 |
+| 自動術語擷取 | ✅ | 长文预翻前用主引擎擷取專有名詞；長度三級策略；術語快取（`gloss_` prefix） |
 | 固定術語表 | ✅ | 全域 + 網域兩層；設定頁編輯；優先覆蓋 LLM 自動術語 |
-| 翻譯快取 | ✅ | `chrome.storage.local`；SHA-1 key；版本變更自動清空 |
-| 設定頁 | ✅ | 5 Tab：一般設定 / Gemini / 術語表 / 用量紀錄 / Debug；匯入匯出 |
+| 翻譯快取 | ✅ | `chrome.storage.local`；SHA-1 key；cache suffix 包含引擎、模型、術語 hash；版本變更自動清空 |
+| 輸入框快捷翻譯 | ✅ | 在 input / textarea / contenteditable 中連按三下空格，將輸入框內容翻到設定的目標語言 |
+| 快捷翻譯窗口 | ✅ | Alt+F 打开独立小面板；支持输入任意文本，输出 3–6 个可用译法/候选表达 |
+| 右鍵劃詞翻譯 | ✅ | 选中文本后通过 Chrome 右键菜单触发；支持多目标语言和多模型结果对比 |
+| 設定頁 | ✅ | 模型配置、语言偏好、快捷翻译、输入框翻译、划词翻译、术语表、用量纪录、Debug；匯入匯出 |
 | Popup 面板 | ✅ | 翻譯/還原；快取/費用統計；自動翻譯開關；YouTube 字幕 toggle |
 | Toast 提示 | ✅ | 進度條 + 計時器；可調透明度與位置；`toastAutoHide` 自動關閉選項 |
 | 用量紀錄 | ✅ | IndexedDB + 折線圖 + CSV 匯出；日期/模型/網域/文字搜尋篩選 |
@@ -59,49 +65,65 @@ LHFY 是一款 Chrome 扩展，将英文（或其他外语）网页翻译成简�
 
 | 功能區塊 | 優先度 | 簡述 |
 |---------|--------|------|
-| EPUB 翻譯 | 中 | 擴充頁面（epub.html）；JSZip 解壓縮 + OPF 解析；重用現有 Gemini 批次翻譯流程；拖曳 EPUB 檔案進頁面後逐章翻譯並顯示 |
+| EPUB 翻譯 | 中 | 擴充頁面（epub.html）；JSZip 解壓縮 + OPF 解析；重用現有 Provider 批次翻譯流程；拖曳 EPUB 檔案進頁面後逐章翻譯並顯示 |
+| 划词浮动触发按钮 | 低 | 仅作为候选说明：选中文本后在选区旁显示一个小按钮，点击后打开现有划词翻译面板。不做 Read Frog 那种多按钮工具条。 |
 
 ### 2.3 明確不做
 
-滑鼠懸停顯示、原文樣式客製、輸入框翻譯、劃詞翻譯、DeepL / Yandex 等第三方付費翻譯服務、PDF/影片字幕、延遲載入、多國語言介面、淺色/深色主題切換、雙語對照顯示模式。
+滑鼠懸停翻譯、原文樣式客製、雙語對照顯示模式、TTS/朗讀、Read Frog 式多按钮划词悬浮工具栏、DeepL / Yandex 等第三方付費翻譯服務、PDF 翻譯、多國語言介面、淺色/深色主題切換。
 
-> 備注：v1.4.0 起已加入 Google Translate 非官方免費端點（Opt+G，不需 API Key），同時保留 Gemini（Opt+S）。Google 官方 Cloud Translation v2 API（付費）不在支援範圍內。
+> 备注 1：当前已实现“右键划词翻译”和“输入框三空格翻译”，不属于不做范围。
+>
+> 备注 2：当前使用 Google Translate 非官方免费端点（不需 API Key）。Google 官方 Cloud Translation v2 API（付费）不在支援范围内。
+>
+> 备注 3：“划词悬浮工具栏”指用户选中文字后，页面选区旁自动出现的一排小按钮，例如翻译、解释、朗读、收藏。LHFY 当前不做这种常驻/自动出现的工具条，避免干扰网页选择、复制和阅读；当前保留右键菜单触发的划词翻译。
 
 ---
 
-## 3. 翻譯服務：Google Gemini
+## 3. 翻譯服務與模型路由
 
-### 3.1 API 端點
+### 3.1 支援的翻譯引擎
 
-```
-POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={API_KEY}
-```
+| 引擎 | 用途 | API Key | 備註 |
+|------|------|---------|------|
+| DeepSeek | 預設主模型；网页、字幕、划词、输入框、快捷翻译 | 需要 | 走 OpenAI-compatible chat completions；默认模型 `deepseek-v4-flash` |
+| SenseNova | 可作为主模型或备用模型 | 需要 | 走 OpenAI-compatible chat completions；默认模型 `sensenova-6.7-flash-lite` |
+| Gemini | 可作为主模型或备用模型 | 需要 | 走 Google Generative Language API；默认模型 `gemini-3-flash-preview` |
+| Google Translate | 免费机器翻译备用路径 | 不需要 | 使用 `https://translate.googleapis.com/translate_a/single` 非官方端点；不走 LLM prompt、术语表或 rate limiter |
 
-### 3.2 開放使用者微調的參數
+### 3.2 模型路由
 
-- `model`：模型名稱（預設 `gemini-3-flash-preview`，可改為其他 Gemini 模型或自行輸入模型 ID）
-- `serviceTier`：推論層級（DEFAULT / FLEX / STANDARD / PRIORITY），設定頁存大寫短形式，API 送出時轉小寫（`flex`/`standard`/`priority`），DEFAULT 時不送此欄位
-- `temperature`：創造性，範圍 0–2，預設 1.0（Gemini 3 Flash 原廠預設值）
-- `topP`：核採樣，預設 0.95
-- `topK`：預設 40（Gemini 3 Flash 原廠預設值，Pro 系列為 64）
-- `maxOutputTokens`：最大輸出長度，預設 8192
-- `systemInstruction`：系統提示詞（見 3.3）
-- `safetySettings`：安全過濾等級（預設 BLOCK_NONE 四大類別全開）
+`modelRouting` 是当前模型选择的核心结构：
 
-> **Thinking 功能**：`gemini.js` 固定送 `thinkingConfig: { thinkingBudget: 0 }`（永遠關閉），不開放使用者設定。原因是思考 token 會吃掉 `maxOutputTokens` 額度，導致譯文被截斷。
+- `primary`：主模型，默认 DeepSeek V4 Flash
+- `backup1...N`：备用模型，可在设置页增删
+- `translatePresets`：Alt+A / Alt+S / Alt+D 绑定到具体 role 或 Google Translate
+- 划词翻译、输入框翻译、快捷翻译默认使用 `primary`，划词翻译可在设置页选择多个 role 做并行对比
 
-### 3.3 預設 System Prompt
+`primaryEngine` 保留为兼容字段，运行时以 `modelRouting.primary.engine` 为准。
 
-完整預設 prompt 定義在 `lib/storage.js` 的 `DEFAULT_SYSTEM_PROMPT`（v0.83 升級）。採 XML tag 結構，分四大區塊：
+### 3.3 Provider 配置
 
-- **`<role_definition>`**：定位为“精通英美流行文化与现代简体中文表达的首席翻译专家”，追求出版级简体中文表达
-- **`<critical_rules>`**：禁止输出思考过程、忠实保留不雅词汇（不做道德审查）、专有名词保留英文原文（地理位置例外，须翻为通行简体中文译名）
-- **`<linguistic_guidelines>`**：自然简体中文语感（拒绝翻译腔）、避免繁体中文地区用语、使用简体中文通行译名、特殊词汇首次出现加注原文
-- **`<formatting_and_typography>`**：全形標點、破折號改寫、中英夾雜半形空格、數字格式（1–99 中文數字、100 以上阿拉伯數字）、年份格式
+- `deepseekConfig`：`baseUrl`、`model`、`thinking`、`reasoningEffort`、`temperature`、`topP`、`maxOutputTokens`、`systemInstruction`
+- `sensenovaConfig`：`baseUrl`、`model`、`temperature`、`topP`、`maxOutputTokens`、`systemInstruction`
+- `geminiConfig`：`baseUrl`、`model`、`serviceTier`、`temperature`、`topP`、`topK`、`maxOutputTokens`、`systemInstruction`
+- `ytSubtitle`：字幕翻译可单独指定 `engine`、`model`、`pricing`、`temperature`、`systemPrompt`
 
-`lib/gemini.js` 的 `buildEffectiveSystemInstruction()` 會依批次內容動態追加規則。追加順序為：基礎指令 → 多段分隔符（含 `«N»` 序號標記規則） → 段內換行 → 佔位符 → 術語對照表。
+API Key 分别存储在 `chrome.storage.local`：`deepseekApiKey`、`sensenovaApiKey`、`geminiApiKey`。旧版 `apiKey` 仅作为兼容迁移字段。
 
-### 3.4 分段請求協定
+### 3.4 預設 System Prompt
+
+完整預設 prompt 定義在 `lib/storage.js` 的 `DEFAULT_SYSTEM_PROMPT`。核心要求：
+
+- 输出限制：只输出最终译文，不输出解释、思考过程或寒暄
+- 自然简体中文：避免翻译腔，避免繁体中文地区用语
+- 专有名词：西方人名、组织名、作品名、缩写默认保留英文；国家、城市、地理位置采用简体中文通行译名
+- 排版：中文全角标点，中英数字混排加空格，年份保留阿拉伯数字并加“年”
+- 粗俗语忠实保留，不做道德审查
+
+`lib/deepseek.js` 与 `lib/gemini.js` 会在请求前按场景追加规则：多段分隔符、段内换行、占位符、术语表、字幕一对一约束、快捷翻译候选格式等。
+
+### 3.5 分段請求協定
 
 多段文字以 `\n<<<SHINKANSEN_SEP>>>\n` 串接後一次送出，回應以相同分隔符拆分對齊。
 
@@ -109,9 +131,9 @@ POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateCon
 
 **對齊失敗 fallback**：回傳段數不符時退回逐段單獨呼叫模式。
 
-**實作位置**：`content.js` 的 `packBatches()` 為主要打包層，`lib/gemini.js` 的 `packChunks()` 為雙重保險層。
+**實作位置**：`content.js` 的 `packBatches()` 為頁面層打包，Provider 層再做一次格式校驗與 fallback。
 
-### 3.5 Rate Limiter
+### 3.6 Rate Limiter
 
 三維滑動視窗（RPM / TPM / RPD），實作於 `lib/rate-limiter.js`。
 
@@ -121,11 +143,11 @@ POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateCon
 - **安全邊際**：每個上限乘以 `(1 - safetyMargin)`，預設 10%
 - **429 處理**：尊重 `Retry-After` header，否則指數退避 `2^n * 500ms`（上限 8 秒）。RPD 爆則不重試
 
-Tier 對照表在 `lib/tier-limits.js`，涵蓋 Free / Tier 1 / Tier 2 各模型的 RPM / TPM / RPD。設定頁可選 Tier 或自訂覆寫。
+Tier 對照表在 `lib/tier-limits.js`，涵蓋 Free / Tier 1 / Tier 2 各模型的 RPM / TPM / RPD。設定頁可選 Tier 或自訂覆寫。Google Translate 免費端點不走此 limiter。
 
-### 3.6 術語表一致化
+### 3.7 術語表一致化
 
-翻譯長文前先呼叫 Gemini 擷取全文專有名詞對照表，注入所有翻譯批次的 systemInstruction。
+翻譯長文前可先呼叫主引擎擷取全文專有名詞對照表，注入所有翻譯批次的 systemInstruction。固定術語表優先於自動術語表。
 
 **策略依文章長度分三級**（由 `glossary.skipThreshold` 和 `glossary.blockingThreshold` 控制）：
 
@@ -140,7 +162,7 @@ Tier 對照表在 `lib/tier-limits.js`，涵蓋 Free / Tier 1 / Tier 2 各模型
 - 輸入壓縮：只送 heading、每段第一句、caption、頁面標題（約原文 20–30%）
 - 術語表快取於 `chrome.storage.local`（key `gloss_<sha1>`），版本變更時清空
 - 術語表請求走 rate limiter priority 0 插隊
-- 逾時 `glossary.timeoutMs`（預設 60000ms），`gemini.js` 內部 fetch 層另有 `fetchTimeoutMs`（預設 55000ms）
+- 逾時 `glossary.timeoutMs`（預設 60000ms）；Provider fetch 层可按各自实现设置更短的请求超时
 - 失敗或逾時 → fallback 成不帶術語表的一般翻譯
 - 術語表 temperature 獨立設定（預設 0.1，要穩定不要有創意）
 - 預設停用（`glossary.enabled` 預設 `false`），使用者可在設定頁或 Popup 開啟
@@ -189,7 +211,7 @@ Tier 對照表在 `lib/tier-limits.js`，涵蓋 Free / Tier 1 / Tier 2 各模型
 
 ### 4.3 還原機制
 
-`STATE.originalHTML`（Map，el → innerHTML）備份每個被替換元素的原始 HTML。再次按 Option+S 呼叫 `restorePage()` 逐一還原。
+`STATE.originalHTML`（Map，el → innerHTML）備份每個被替換元素的原始 HTML。再次触发任意网页翻译 preset 或 Popup 翻译按钮时，呼叫 `restorePage()` 逐一還原。
 
 ### 4.4 視覺樣式
 
@@ -214,7 +236,7 @@ PRE, FOOTER
 - **語意容器**：FOOTER 在無 `<article>` / `<main>` 祖先時跳過（站底 footer）；有祖先時視為內容 footer 放行（見 §5.1）
 - **ARIA role**：祖先鏈含 `banner` / `contentinfo` / `search` / `grid` 則跳過。HEADER 僅在 `role="banner"` 時排除
 
-**不做內容性 selector 排除**：content.js 不以 class/selector 判斷「該不該翻」。此類判斷交給 Gemini systemInstruction。
+**不做內容性 selector 排除**：content.js 不以 class/selector 判斷「該不該翻」。此類判斷交給 Provider systemInstruction。
 
 ### 5.3 選擇器補抓（`INCLUDE_BY_SELECTOR`）
 
@@ -247,15 +269,21 @@ shinkansen/
 ├── content-youtube-main.js  # YouTube XHR 攔截（MAIN world, document_start, v1.2.8）
 ├── content-youtube.js    # YouTube 字幕翻譯（isolated world, v1.2.11）
 ├── content.js            # 主協調層（translatePage、Debug API、初始化）
+├── content-interactions.js # 输入框翻译、快捷翻译窗口、右键划词翻译面板
 ├── content.css
 ├── background.js         # Service Worker（ES module）
 ├── lib/
+│   ├── compat.js         # Chrome / browser API 兼容封装
+│   ├── constants.js      # 批次上限等常数
+│   ├── deepseek.js       # DeepSeek / SenseNova API 呼叫、分批、重试
 │   ├── gemini.js         # Gemini API 呼叫、分批、重試
+│   ├── google-translate.js # Google Translate 免费端点封装
 │   ├── cache.js          # 翻譯快取（LRU + debounced flush）
 │   ├── storage.js        # 設定讀寫、預設值
 │   ├── rate-limiter.js   # 三維 Rate Limiter
 │   ├── tier-limits.js    # Tier 對照表
 │   ├── logger.js         # 結構化 Log 系統
+│   ├── model-pricing.js  # 模型价格表与默认定价
 │   ├── usage-db.js       # 用量追蹤（IndexedDB）
 │   ├── format.js         # 共用格式化函式（formatBytes/formatTokens/formatUSD）
 │   └── vendor/           # 第三方程式庫
@@ -277,14 +305,22 @@ shinkansen/
 
 ## 7. 資料流程
 
-1. 使用者按 Option+S 或 Popup「翻譯本頁」
+1. 使用者按 Alt+A / Alt+S / Alt+D、右鍵「翻译为简体中文」、或 Popup「翻譯本頁」
 2. `content.js` 的 `collectParagraphs()` 遍歷 DOM 收集翻譯單位
 3. `packBatches()` 依字元預算 + 段數上限打包成批次
 4. 術語表前置流程（依文章長度決定策略）
-5. `runWithConcurrency()` 平行送出批次，每批經 `TRANSLATE_BATCH` 訊息到 background
-6. background 的 handler 查快取 → 未命中則走 Rate Limiter → 呼叫 Gemini API
-7. 每批回來立即注入 DOM（`injectTranslation`），Toast 更新進度
-8. 全部完成後顯示成功 Toast（含 token 數、費用、快取命中率）
+5. `runWithConcurrency()` 平行送出批次，每批經 `TRANSLATE_BATCH` 或 `TRANSLATE_BATCH_GOOGLE` 訊息到 background
+6. background 依 preset / model routing 決定引擎與模型：DeepSeek / SenseNova / Gemini 走 LLM 路徑；Google Translate 走免費端點
+7. background 查快取 → 未命中則走 Rate Limiter（Google Translate 除外）→ 呼叫 Provider API
+8. 每批回來立即注入 DOM（`injectTranslation`），Toast 更新進度
+9. 全部完成後顯示成功 Toast（含 token 數、費用、快取命中率）
+
+独立交互路径：
+
+- 输入框翻译：`content-interactions.js` 监听三次空格 → `TRANSLATE_SELECTION` mode=`input` → 替换当前输入框内容
+- 快捷翻译窗口：Alt+F → `OPEN_QUICK_TRANSLATION` → `TRANSLATE_SELECTION` mode=`quick` → 在面板显示候选译法
+- 右键划词翻译：Chrome context menu → `OPEN_SELECTION_TRANSLATION` → `TRANSLATE_SELECTION` mode=`selection` → 在页面面板中显示多语言/多模型结果
+- YouTube 字幕：`content-youtube-main.js` 在 MAIN world 拦截 timedtext → `content-youtube.js` 按时间窗口发送 `TRANSLATE_SUBTITLE_BATCH` 或 `TRANSLATE_SUBTITLE_BATCH_GOOGLE`
 
 ---
 
@@ -292,20 +328,59 @@ shinkansen/
 
 ### 8.1 `chrome.storage.sync`（跨裝置同步，100KB 上限）
 
-以下為 `lib/storage.js` 的 `DEFAULT_SETTINGS` 完整結構（含預設值）：
+以下為 `lib/storage.js` 的 `DEFAULT_SETTINGS` 主要結構（省略完整 prompt 文本）：
 
 ```json
 {
+  "apiKey": "",
+  "deepseekApiKey": "",
+  "sensenovaApiKey": "",
+  "geminiApiKey": "",
+  "primaryEngine": "deepseek",
+  "nativeLanguage": "zh-CN",
+  "modelRouting": {
+    "primary": { "engine": "deepseek", "model": "deepseek-v4-flash" },
+    "backup": { "engine": "gemini", "model": "gemini-3-flash-preview" },
+    "routes": [
+      { "role": "primary", "engine": "deepseek", "model": "deepseek-v4-flash" },
+      { "role": "backup1", "engine": "gemini", "model": "gemini-3-flash-preview" }
+    ]
+  },
+  "deepseekConfig": {
+    "baseUrl": "https://api.deepseek.com",
+    "model": "deepseek-v4-flash",
+    "thinking": "disabled",
+    "reasoningEffort": "high",
+    "temperature": 1.0,
+    "topP": 1.0,
+    "maxOutputTokens": 8192,
+    "systemInstruction": "（見 DEFAULT_SYSTEM_PROMPT）"
+  },
+  "sensenovaConfig": {
+    "baseUrl": "https://token.sensenova.cn/v1",
+    "model": "sensenova-6.7-flash-lite",
+    "temperature": 1.0,
+    "topP": 1.0,
+    "maxOutputTokens": 8192,
+    "systemInstruction": "（見 DEFAULT_SYSTEM_PROMPT）"
+  },
   "geminiConfig": {
+    "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
     "model": "gemini-3-flash-preview",
     "serviceTier": "DEFAULT",
     "temperature": 1.0,
     "topP": 0.95,
     "topK": 40,
     "maxOutputTokens": 8192,
-    "systemInstruction": "（見 §3.3 DEFAULT_SYSTEM_PROMPT）"
+    "systemInstruction": "（見 §3.4 DEFAULT_SYSTEM_PROMPT）"
   },
-  "pricing": { "inputPerMTok": 0.50, "outputPerMTok": 3.00 },
+  "pricing": {
+    "inputPerMTok": 0.14,
+    "cachedInputPerMTok": 0.0028,
+    "outputPerMTok": 0.28
+  },
+  "currencyDisplay": "CNY",
+  "usdCnyRate": 7.2,
   "glossary": {
     "enabled": false,
     "prompt": "（見 DEFAULT_GLOSSARY_PROMPT）",
@@ -314,6 +389,10 @@ shinkansen/
     "blockingThreshold": 5,
     "timeoutMs": 60000,
     "maxTerms": 200
+  },
+  "fixedGlossary": {
+    "global": [],
+    "byDomain": {}
   },
   "domainRules": { "whitelist": [] },
   "autoTranslate": false,
@@ -339,23 +418,51 @@ shinkansen/
     "lookaheadS": 10,
     "debugToast": false,
     "onTheFly": false,
+    "engine": "deepseek",
     "model": "",
     "pricing": null
+  },
+  "translatePresets": [
+    { "slot": 1, "role": "backup1", "label": "备用 1" },
+    { "slot": 2, "role": "primary", "label": "主模型" },
+    { "slot": 3, "engine": "google", "model": null, "label": "Google MT" }
+  ],
+  "modelCatalog": {
+    "deepseek": [],
+    "sensenova": [],
+    "gemini": []
+  },
+  "inputTranslate": {
+    "enabled": true,
+    "targetLanguage": "en"
+  },
+  "quickTranslate": {
+    "targetLanguage": "en"
+  },
+  "selectionTranslate": {
+    "enabled": true,
+    "targetLanguages": ["zh-CN"],
+    "modelRoles": ["primary"],
+    "presetSlots": [2],
+    "maxChars": 5000
   }
 }
 ```
 
-- **API Key** 存 `chrome.storage.local`（key `apiKey`），不跨裝置同步。舊版（≤v0.61）存在 sync 的 Key 會自動遷移至 local
+- **API Key** 存 `chrome.storage.local`（`deepseekApiKey` / `sensenovaApiKey` / `geminiApiKey`），不跨裝置同步。舊版 `apiKey` 保留作迁移兼容
 - 快捷鍵由 Chrome 原生 `commands` API 管理，不存設定
 - `rpmOverride` / `tpmOverride` / `rpdOverride`：非 null 時覆寫 tier 對照表的對應值
 - `maxTranslateUnits`：單頁翻譯段落數上限，超過截斷（0 = 不限制）
+- `fixedGlossary.global` 与 `fixedGlossary.byDomain`：固定术语表，全局规则先加载，域名规则覆盖同名术语
+- `selectionTranslate.modelRoles`：划词翻译使用哪些模型 role；用于多模型并行对比
 
 ### 8.2 `chrome.storage.local`（本地，5MB 上限）
 
-- **翻譯快取**：key `tc_<sha1>` → 譯文字串
+- **翻譯快取**：key `tc_<sha1><suffix>` → 譯文字串；suffix 包含使用场景、引擎、模型、术语 hash
 - **術語表快取**：key `gloss_<sha1>` → 術語對照 JSON
 - **版本標記**：key `__cacheVersion` → manifest version（不一致時清空所有快取）
 - **RPD 計數**：key `rateLimit_rpd_<YYYYMMDD>` → 當日請求數
+- **Provider API Key**：`deepseekApiKey`、`sensenovaApiKey`、`geminiApiKey`
 
 ### 8.3 同步策略
 
@@ -369,9 +476,15 @@ shinkansen/
 
 ### 9.1 Key 設計
 
-`tc_` + SHA-1（原文十六進位）= 43 字元。同一段原文跨頁面共用同一 key。key 只 hash 原文，不含模型/prompt；換模型改 prompt 時以版本自動清空處理。
+基础 key：`tc_` + SHA-1（原文十六進位）。
 
-有術語表時，快取 key 追加 `_g<glossary hash 前 12 字元>` 後綴，確保有/無術語表的翻譯分開快取。
+suffix 规则：
+
+- LLM 网页翻译：追加 `_e<engine>_m<model>`，避免 DeepSeek / Gemini / SenseNova 或不同模型互相污染
+- 固定/自动术语表：追加 `_g<glossary hash 前 12 字元>`，确保有/无术语表、不同术语表的译文分开缓存
+- Google Translate 网页翻译：追加 `_gt`
+- YouTube 字幕：追加 `_yt` 或 `_gt_yt`
+- 划词/输入/快捷翻译：追加 `_sel_<mode>_<targetLanguage>`，Google 路径追加 `_gt`
 
 ### 9.2 批次讀寫
 
@@ -392,18 +505,29 @@ shinkansen/
 
 ## 10. 快捷鍵
 
-**Option + S**（macOS）/ **Alt + S**（其他 OS）—— 切換翻譯狀態。
+快捷键由 `manifest.json` 的 `commands` 定义，用户可至 `chrome://extensions/shortcuts` 调整。
 
 ```json
 "commands": {
-  "toggle-translate": {
-    "suggested_key": { "default": "Alt+S", "mac": "Alt+S" },
-    "description": "切換目前分頁的翻譯"
-  }
+  "translate-preset-1": { "suggested_key": { "default": "Alt+A", "mac": "Alt+A" } },
+  "translate-preset-2": { "suggested_key": { "default": "Alt+S", "mac": "Alt+S" } },
+  "translate-preset-3": { "suggested_key": { "default": "Alt+D", "mac": "Alt+D" } },
+  "open-quick-translate": { "suggested_key": { "default": "Alt+F", "mac": "Alt+F" } }
 }
 ```
 
-使用者可至 `chrome://extensions/shortcuts` 調整。
+默认语义：
+
+- Alt+A：Preset 1，默认备用模型 `backup1`
+- Alt+S：Preset 2，默认主模型 `primary`
+- Alt+D：Preset 3，默认 Google Translate
+- Alt+F：打开快捷翻译窗口
+
+网页翻译统一行为：
+
+- 閒置狀態按任一 preset 鍵 → 依該 slot 的 engine + model 啟動翻譯
+- 翻譯中按任一 preset 鍵 → abort
+- 已翻譯完成按任一 preset 鍵 → `restorePage`
 
 ---
 
@@ -422,7 +546,7 @@ shinkansen/
 | error | `翻譯失敗：<msg>` | 紅色 100% | 否 |
 | restore | `已還原原文` | 綠色 100% | 2 秒 |
 
-成功 Toast 的 detail 兩行：token 數 + implicit cache hit%、實付費用 + 節省%。費用套用 Gemini implicit context cache 折扣（cached tokens ×0.25 計費）。
+成功 Toast 的 detail 兩行：token 數 + cache hit%、實付費用 + 節省%。費用按当前模型价格表计算；DeepSeek 使用 `cachedInputPerMTok`，未提供缓存价的模型按 25% 输入价估算 cached tokens。
 
 ### 11.3 設計原則
 
@@ -470,15 +594,19 @@ shinkansen/
 
 | type | payload | 回應 |
 |------|---------|------|
-| `TRANSLATE_BATCH` | `{ texts, slots, … }` | `{ ok, result, usage }` |
-| `EXTRACT_GLOSSARY` | `{ input }` | `{ ok, terms, _diag }` |
+| `TRANSLATE_BATCH` | `{ texts, slots, targetLanguage?, engine?, modelOverride?, glossary? }` | `{ ok, result, usage }` |
+| `TRANSLATE_BATCH_GOOGLE` | `{ texts, targetLanguage? }` | `{ ok, result, usage }` |
+| `TRANSLATE_SUBTITLE_BATCH` | `{ texts, videoId?, targetLanguage? }` | `{ ok, result, usage }` |
+| `TRANSLATE_SUBTITLE_BATCH_GOOGLE` | `{ texts, videoId?, targetLanguage? }` | `{ ok, result, usage }` |
+| `TRANSLATE_SELECTION` | `{ mode, text, modelRoles?, targetLanguages? }` | `{ results: [...] }` |
+| `EXTRACT_GLOSSARY` | `{ compressedText, inputHash }` | `{ ok, glossary, fromCache, usage, _diag }` |
 | `LOG` | `{ level, category, message, data }` | — |
 | `LOG_USAGE` | `{ inputTokens, outputTokens, … }` | `{ ok }` |
 | `SET_BADGE_TRANSLATED` | — | `{ ok }` |
 | `CLEAR_BADGE` | — | `{ ok }` |
-| `STICKY_QUERY` | — | `{ ok, shouldTranslate, slot }` — 查當前 tab 是否在跨 tab sticky set，回傳 preset slot（v1.4.12 從 engine 改存 slot） |
-| `STICKY_SET` | `{ slot: number }` | `{ ok }` — 翻譯成功後將當前 tab 加入 sticky set 記錄 slot（v1.4.12） |
-| `STICKY_CLEAR` | — | `{ ok }` — 還原原文時將當前 tab 從 sticky set 移除（v1.4.11） |
+| `STICKY_QUERY` | — | `{ ok, shouldTranslate:false, slot:null }` — 舊版 sticky 相容 no-op |
+| `STICKY_SET` | `{ slot: number }` | `{ ok }` — 舊版 sticky 相容 no-op，會清除殘留 session sticky |
+| `STICKY_CLEAR` | — | `{ ok }` — 舊版 sticky 相容 no-op，會清除殘留 session sticky |
 
 ### 14.2 popup / options → background
 
@@ -496,6 +624,8 @@ shinkansen/
 | `GET_LOGS` | `{ logs }` | 讀取 Log buffer（同步） |
 | `CLEAR_LOGS` | — | 清空 Log buffer（同步） |
 | `CLEAR_RPD` | `{ ok, removedKeys }` | 清除 RPD 計數（除錯用） |
+| `TEST_MODEL_PROVIDER` | `{ provider, model, ... }` | `{ ok, result/error }`，Options 测试模型连通性 |
+| `FETCH_PROVIDER_MODELS` | `{ provider, baseUrl? }` | `{ ok, models }`，Options 拉取模型列表 |
 
 > **設定讀寫**：popup 和 options 直接透過 `chrome.storage.sync` / `chrome.storage.local` 存取設定，不經 message handler。
 
@@ -504,37 +634,37 @@ shinkansen/
 | type | 用途 |
 |------|------|
 | `TRANSLATE_PRESET` | v1.4.12：依 `payload.slot`（1/2/3）觸發對應 preset 翻譯；已翻譯時任一 slot 皆 `restorePage`；翻譯中任一 slot 皆 abort |
-| `TOGGLE_TRANSLATE` | 舊訊息（popup 按鈕用）；v1.4.12 起映射為 preset slot 1 |
+| `TOGGLE_TRANSLATE` | 舊訊息（popup 按鈕用）；映射為 preset slot 2（主模型） |
 | `GET_STATE` | 查詢翻譯狀態 |
 | `TOGGLE_EDIT_MODE` | 切換編輯譯文模式 |
+| `OPEN_SELECTION_TRANSLATION` | 打开右键划词翻译面板；payload 可带 `text` |
+| `OPEN_QUICK_TRANSLATION` | 打开 Alt+F 快捷翻译窗口；payload 可带 `text` 作为初始输入 |
 
 ### 14.4 Badge
 
 翻譯完成後 `SET_BADGE_TRANSLATED` 點亮紅點 badge（`●`，`#cf3a2c`）。分頁跨站導航時 `chrome.tabs.onUpdated` 自動清除。
 
-### 14.5 跨 tab sticky 翻譯（v1.4.11 / v1.4.12 schema 更新）
+### 14.5 手動翻譯一次性語意
 
-`background.js` 維護 `stickyTabs: Map<tabId, slot>`（v1.4.12 起 value 為 preset slot number），持久化於 `chrome.storage.session.stickyTabs`（service worker 休眠重啟時 hydrate 回 memory）。
+手動網頁翻譯（popup、右鍵、Alt+A/S/D preset）只作用於當前頁。後續開啟的新 tab、window.open、`target="_blank"`、SPA 導航、back/forward，不會因為上一次手動翻譯而自動翻譯。
 
-行為：
-- 任一 tab 按 preset 快速鍵（Alt+A/S/D）翻譯成功 → content.js 送 `STICKY_SET {slot}` → 該 tab 進入 set。
-- `chrome.tabs.onCreated`：若新 tab 的 `openerTabId` 在 set 中，把新 tab 也加入 set 並繼承相同 slot。涵蓋 Cmd+Click、`target="_blank"`、`window.open()` 等所有由瀏覽器標記 opener 的開法。
-- content script 載入時送 `STICKY_QUERY`，若回 `shouldTranslate=true` 則用回傳的 slot 呼叫 `SK.handleTranslatePreset(slot)`，忠實繼承使用者當時按的 engine+model 組合（優先順序：sticky > whitelist autoTranslate）。
-- `restorePage()` 送 `STICKY_CLEAR`，只移除當前 tab，不影響樹中其他 tab。
-- `chrome.tabs.onRemoved` 自動從 set 清掉關閉的 tab id，避免長期累積。
+自動翻譯只由 `autoTranslate === true` 且目前網域命中 `domainRules.whitelist` 決定。白名單檢查同時適用於首次載入與 SPA 導航。
 
-不繼承的情境（無 `openerTabId`）：手動在新分頁打網址、從 bookmark 開、從外部 app 開。
+相容性：
+- 舊版 `STICKY_QUERY` / `STICKY_SET` / `STICKY_CLEAR` message 仍存在，但都是 no-op；`STICKY_QUERY` 固定回 `shouldTranslate=false`。
+- background 啟動或收到舊 sticky message 時會清除 `chrome.storage.session.stickyTabs`，避免升級後殘留狀態誤觸發。
 
-### 14.6 Preset 快速鍵（v1.4.12）
+### 14.6 Preset 快速鍵与模型 role
 
-- manifest commands：`translate-preset-1`（Alt+A 預設 Flash）/ `translate-preset-2`（Alt+S 預設 Flash Lite）/ `translate-preset-3`（Alt+D 預設 Google MT）。
-- storage schema：`translatePresets: [{ slot, engine, model, label }]`，三組預設值內建於 `lib/storage.js` `DEFAULT_SETTINGS`。
+- manifest commands：`translate-preset-1`（Alt+A）/ `translate-preset-2`（Alt+S）/ `translate-preset-3`（Alt+D）/ `open-quick-translate`（Alt+F）。
+- storage schema：`translatePresets: [{ slot, role?, engine?, model?, label }]`，三組預設值內建於 `lib/storage.js` `DEFAULT_SETTINGS`。
+- role schema：`primary`、`backup1`、`backup2`... 来自 `modelRouting.routes`。Preset 优先绑定 role，Google Translate 这类特殊路径可直接绑定 `engine/model`。
 - 統一行為：
   - 閒置狀態按任一 preset 鍵 → 依該 slot 的 `engine` + `model` 啟動翻譯
   - 翻譯中按任一 preset 鍵 → abort
   - 已翻譯完成按任一 preset 鍵 → `restorePage`（不分 slot）
-- `modelOverride` 傳輸：content.js `SK.translateUnits` 把 slot 對應的 model 放進 `TRANSLATE_BATCH` payload.modelOverride → background `handleTranslate` 透過 `geminiOverrides.model` 覆蓋 `geminiConfig.model`（與 YouTube 字幕用的同一條機制，用 `cacheTag` 參數區分快取分區避免污染）。
-- 未來 Options UI（v1.4.13 規劃）提供 engine/model/label 編輯；v1.4.12 使用者要改 preset 可暫時直接寫 `chrome.storage.sync.translatePresets`。
+- `modelOverride` / `engine` 傳輸：content.js `SK.translateUnits` 把 slot 對應的 provider 放進 `TRANSLATE_BATCH` payload，background `handleTranslate` 透過 override 套用到当前批次；cacheTag 用于区分页翻译、字幕、划词、输入、快捷翻译。
+- Options UI 已提供模型配置与备用模型管理；划词翻译可选择使用哪些 model role。
 
 background.js 使用 `messageHandlers` 物件 map 做 O(1) dispatch，統一的 listener 負責 sendResponse 包裝與錯誤處理。
 
@@ -557,7 +687,7 @@ window.__shinkansen = {
 }
 ```
 
-**設計原則**：查詢類方法只讀不寫、回 plain object 不回 DOM 參考、永遠啟用（無開關）、掛在 isolated world。`testInject` 和 `selectBestSlotOccurrences` 是測試專用 helper（v0.59 起），供 regression spec 驗證注入路徑而不需要呼叫 Gemini API。
+**設計原則**：查詢類方法只讀不寫、回 plain object 不回 DOM 參考、永遠啟用（無開關）、掛在 isolated world。`testInject` 和 `selectBestSlotOccurrences` 是測試專用 helper，供 regression spec 驗證注入路徑而不需要呼叫 Provider API。
 
 ---
 
@@ -567,4 +697,4 @@ window.__shinkansen = {
 
 - 設定頁「用量」分頁：彙總卡片（總費用/token/筆數/最常用模型）、折線圖（日/週/月粒度）、明細表格
 - 支援日期範圍篩選、CSV 匯出、清除
-- 費用計算套用 Gemini implicit cache 折扣後的實付值
+- 費用計算按当前 engine/model 的定价表与 cached input 规则记录实付估算值；界面可按 CNY 汇率显示

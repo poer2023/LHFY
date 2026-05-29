@@ -155,6 +155,11 @@ textarea {
 
 textarea { resize: vertical; font-family: -apple-system, 'PingFang SC', sans-serif; }
 
+.whitelist-section textarea {
+  min-height: 112px;
+  font-family: 'SF Mono', Menlo, Consolas, monospace;
+}
+
 /* API Key 輸入框旁邊的「顯示/隱藏」切換按鈕（v0.63） */
 .api-key-row {
   display: flex;

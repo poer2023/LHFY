@@ -46,9 +46,9 @@ export async function getShinkansenEvaluator(page) {
   await page.waitForTimeout(500);
 
   const isolated = contexts.filter((c) => c?.auxData?.type === 'isolated');
-  let shinkansen = isolated.find((c) => c.name === 'Shinkansen');
+  let shinkansen = isolated.find((c) => c.name === 'Shinkansen' || c.name === 'LHFY');
   if (!shinkansen) {
-    shinkansen = isolated.find((c) => /Shinkansen/i.test(c.name || ''));
+    shinkansen = isolated.find((c) => /Shinkansen|LHFY/i.test(c.name || ''));
   }
   if (!shinkansen) {
     const dump = isolated.map((c) => ({

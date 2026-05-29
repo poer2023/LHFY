@@ -1,85 +1,65 @@
 'use strict';
 
 /**
- * v1.0.23 regression: SPA 續翻模式 (sticky translate)
+ * SPA 導航的一次性翻譯語意
  *
- * Bug：在 Gmail inbox 翻譯完成後，點進一封 email 不會自動翻譯信件內容；
- *      退出 email 回到 inbox 時，原本翻好的主旨/預覽恢復成英文。
+ * 手動觸發網頁翻譯只應作用於當前頁。後續 SPA 導航不能因 legacy
+ * stickyTranslate 狀態自動翻譯；只有 autoTranslate + 白名單命中才可自動翻譯。
  *
- * 修法：
- *   - 新增 STATE.stickyTranslate — 手動翻譯成功後自動開啟
- *   - hashchange 事件監聽（Gmail 用 hash-based 路由，不走 pushState）
- *   - handleSpaNavigation 中 stickyTranslate 優先於白名單，直接呼叫 translatePage
- *   - restorePage 時關閉 stickyTranslate
- *
- * 這組測試驗證上述四個修法的行為。
+ * 這組測試保護一次性手動翻譯與白名單自動翻譯的邊界。
  */
 
 const { createEnv, waitForCondition } = require('./helpers/create-env.cjs');
 
-describe('v1.0.23: SPA 續翻模式 (sticky translate)', () => {
+describe('SPA 導航：手動翻譯一次性，白名單才自動續翻', () => {
   let env;
 
   afterEach(() => {
     if (env) { env.cleanup(); env = null; }
   });
 
-  test('hashchange + stickyTranslate=true → 觸發 translatePage', async () => {
+  test('hashchange + legacy stickyTranslate=true + 無白名單 → 不觸發 translatePage', async () => {
     env = createEnv({ url: 'https://mail.google.com/mail/u/0/#inbox' });
 
-    // 模擬：使用者已手動翻譯 → translated=true, stickyTranslate=true
+    // 模擬舊版殘留狀態：已翻譯且 stickyTranslate=true。
     env.shinkansen.setTestState({ translated: true, stickyTranslate: true });
+    env.chrome.storage.sync.get.mockClear();
 
     // 模擬 Gmail hash navigation（使用者點進一封 email）
     env.navigateHash('https://mail.google.com/mail/u/0/#inbox/FMfcgzQXKzgfBbGPNjKnGjTdbRMpNBFM');
 
-    // handleSpaNavigation 是 async 函式，內部流程：
-    //   1. resetForSpaNavigation()       — 立刻執行（translated → false）
-    //   2. await setTimeout(800ms)        — 等 DOM 穩定 (SPA_NAV_SETTLE_MS)
-    //   3. if (wasSticky) translatePage() — 因為 sticky=true，呼叫翻譯
-    //   4. translatePage() → chrome.storage.sync.get(['apiKey', ...]) — 讀取設定
-
-    // 直接斷言 1：resetForSpaNavigation 會立刻把 translated 清掉
-    // （不需要等——hashchange handler 是同步啟動 reset 的）
     await waitForCondition(() => env.shinkansen.getState().translated === false, { timeout: 300 });
     expect(env.shinkansen.getState().translated).toBe(false);
 
-    // 直接斷言 2：等 translatePage 被呼叫
-    // v1.1.9 起 translatePage 合併所有設定讀取為單一 chrome.storage.sync.get(null),
-    // 這是 translatePage 專屬的呼叫（init-time 其他讀取都走 key-specific 或 array 形式）。
-    const gotTranslateCall = await waitForCondition(() => {
-      return env.chrome.storage.sync.get.mock.calls.some(
-        ([keys]) => keys === null
-      );
-    }, { timeout: 2000 });
-    expect(gotTranslateCall).toBe(true);
-  });
-
-  test('hashchange + stickyTranslate=false → 不觸發 translatePage（無白名單）', async () => {
-    env = createEnv({ url: 'https://mail.google.com/mail/u/0/#inbox' });
-
-    // 翻譯完成但 sticky 模式關閉
-    env.shinkansen.setTestState({ translated: true, stickyTranslate: false });
-
-    // 清掉載入時的呼叫記錄，確保斷言精準
-    env.chrome.storage.sync.get.mockClear();
-
-    env.navigateHash('https://mail.google.com/mail/u/0/#inbox/FMfcgzQXKzgfBbGPNjKnGjTdbRMpNBFM');
-
-    // 負向測試：等足夠時間讓 handleSpaNavigation 完整跑完（800ms settle + buffer）
     await new Promise(r => setTimeout(r, 1200));
-
-    // 驗證 1：translatePage 沒被呼叫（v1.1.9 translatePage 用 get(null) 合併讀取設定）
     const hasTranslateCall = env.chrome.storage.sync.get.mock.calls.some(
       ([keys]) => keys === null
     );
     expect(hasTranslateCall).toBe(false);
+    expect(env.shinkansen.getState().stickyTranslate).toBe(false);
+  });
 
-    // 驗證 2：STATE 不會進入 translating 狀態
-    const state = env.shinkansen.getState();
-    expect(state.translating).toBe(false);
-    // resetForSpaNavigation 會把 translated 清掉
-    expect(state.translated).toBe(false);
+  test('hashchange + autoTranslate ON + 白名單命中 → 觸發 translatePage', async () => {
+    env = createEnv({
+      url: 'https://medium.com/@user/article-1',
+      html: '<!DOCTYPE html><html><body><p>Hello world test paragraph with enough words to translate.</p></body></html>',
+    });
+
+    env.shinkansen.setTestState({ translated: true, stickyTranslate: false });
+    env.chrome.storage.sync.get.mockImplementation((keys) => {
+      if (keys === 'autoTranslate') return Promise.resolve({ autoTranslate: true });
+      if (keys === 'domainRules') return Promise.resolve({ domainRules: { whitelist: ['medium.com'] } });
+      if (keys === null) return Promise.resolve({ autoTranslate: true, domainRules: { whitelist: ['medium.com'] } });
+      return Promise.resolve({});
+    });
+    env.chrome.storage.sync.get.mockClear();
+
+    env.navigateHash('https://medium.com/@user/article-2');
+
+    const gotTranslateCall = await waitForCondition(() => {
+      return env.chrome.storage.sync.get.mock.calls.some(([keys]) => keys === null);
+    }, { timeout: 2500 });
+    expect(gotTranslateCall).toBe(true);
   });
 
   test('restorePage 關閉 stickyTranslate', async () => {

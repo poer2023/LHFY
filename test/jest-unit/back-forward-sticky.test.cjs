@@ -1,17 +1,13 @@
 'use strict';
 
 /**
- * v1.4.18 regression: 瀏覽器前進後退（back_forward）應保留 sticky 翻譯。
+ * 初始化時不再查詢 sticky 自動翻譯。
  *
- * Bug（v1.4.12–v1.4.17）：content.js 初始化時 `performance.getEntriesByType('navigation')[0].type`
- * 為 `'reload'` 或 `'back_forward'` 就送 `STICKY_CLEAR`。導致 A 翻譯後點連結到 B（自動翻譯）、
- * 按返回鍵回 A 時 STICKY_CLEAR 被觸發 → 後續 STICKY_QUERY 回 false → A 顯示英文。
- *
- * 修法（v1.4.18）：只有 `'reload'` 清 sticky。`'back_forward'` 視同正常歷史切換，走
- * STICKY_QUERY 繼承 opener / 之前的 sticky 狀態。
+ * 手動翻譯是一次性動作，back_forward / navigate 初始化不能透過 STICKY_QUERY
+ * 從 opener 或 session 狀態繼承翻譯。reload 仍可送 STICKY_CLEAR 清理舊版 session sticky。
  *
  * 這組 test 直接 mock jsdom window.performance.getEntriesByType + 攔截
- * chrome.runtime.sendMessage 觀察 STICKY_CLEAR / STICKY_QUERY 的發送順序。
+ * chrome.runtime.sendMessage 觀察不再發送 STICKY_QUERY。
  */
 
 const { JSDOM } = require('jsdom');
@@ -43,7 +39,6 @@ function createEnvWithNavType({ navType, url = 'https://example.com/page-a' }) {
     runtime: {
       sendMessage: jest.fn().mockImplementation((msg) => {
         sentMessages.push(msg);
-        // STICKY_QUERY 預設回 no-translate，讓這組 test 聚焦在「CLEAR 有沒有被送」
         if (msg?.type === 'STICKY_QUERY') {
           return Promise.resolve({ ok: true, shouldTranslate: false, slot: null });
         }
@@ -73,49 +68,53 @@ function createEnvWithNavType({ navType, url = 'https://example.com/page-a' }) {
   };
 }
 
-// init IIFE 是 async，要等它跑完。檢查是否已送 STICKY_QUERY 或 STICKY_CLEAR 任一個
-// （兩條路徑最後至少會送其一），等到訊息出現或 timeout。
+// reload path 會送 STICKY_CLEAR，等到訊息出現或 timeout。
 async function waitForInitSettled(sentMessages, { timeout = 2000 } = {}) {
   const start = Date.now();
   while (Date.now() - start < timeout) {
-    if (sentMessages.some(m => m?.type === 'STICKY_QUERY' || m?.type === 'STICKY_CLEAR')) {
+    if (sentMessages.some(m => m?.type === 'STICKY_CLEAR')) {
       return;
     }
     await new Promise(r => setTimeout(r, 30));
   }
 }
 
-describe('v1.4.18: back_forward navigation preserves sticky', () => {
+async function waitForStorageCheck(chromeMock, { timeout = 2000 } = {}) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    if (chromeMock.storage.sync.get.mock.calls.length > 0) return;
+    await new Promise(r => setTimeout(r, 30));
+  }
+}
+
+describe('初始化：不继承 sticky 自动翻译', () => {
   let env;
   afterEach(() => { if (env) { env.cleanup(); env = null; } });
 
-  test('navType=back_forward → 不送 STICKY_CLEAR，改走 STICKY_QUERY', async () => {
+  test('navType=back_forward → 不送 STICKY_QUERY / STICKY_CLEAR', async () => {
     env = createEnvWithNavType({ navType: 'back_forward' });
-    await waitForInitSettled(env.sentMessages);
+    await waitForStorageCheck(env.chrome);
 
     const types = env.sentMessages.map(m => m?.type);
-    // back_forward 不該送 STICKY_CLEAR
     expect(types).not.toContain('STICKY_CLEAR');
-    // 應走 STICKY_QUERY 繼承之前的 sticky 狀態
-    expect(types).toContain('STICKY_QUERY');
+    expect(types).not.toContain('STICKY_QUERY');
   });
 
-  test('navType=reload → 仍送 STICKY_CLEAR（reload 語意保留）', async () => {
+  test('navType=reload → 只送 STICKY_CLEAR 清理舊版 sticky', async () => {
     env = createEnvWithNavType({ navType: 'reload' });
     await waitForInitSettled(env.sentMessages);
 
     const types = env.sentMessages.map(m => m?.type);
     expect(types).toContain('STICKY_CLEAR');
-    // reload 分支走完後不會送 STICKY_QUERY（if/else 結構）
     expect(types).not.toContain('STICKY_QUERY');
   });
 
-  test('navType=navigate → 不送 STICKY_CLEAR，走 STICKY_QUERY', async () => {
+  test('navType=navigate → 不送 STICKY_QUERY / STICKY_CLEAR', async () => {
     env = createEnvWithNavType({ navType: 'navigate' });
-    await waitForInitSettled(env.sentMessages);
+    await waitForStorageCheck(env.chrome);
 
     const types = env.sentMessages.map(m => m?.type);
     expect(types).not.toContain('STICKY_CLEAR');
-    expect(types).toContain('STICKY_QUERY');
+    expect(types).not.toContain('STICKY_QUERY');
   });
 });
