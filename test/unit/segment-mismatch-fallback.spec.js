@@ -32,7 +32,7 @@ function pushResponse(text, { inputTokens = 100, outputTokens = 50 } = {}) {
     ok: true,
     status: 200,
     json: async () => ({
-      candidates: [{ content: { parts: [{ text }] } }],
+      candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }],
       usageMetadata: {
         promptTokenCount: inputTokens,
         candidatesTokenCount: outputTokens,
@@ -84,7 +84,7 @@ const SEP_RULE_MARKER = '额外规则（多段翻译分隔符与序号，极重�
 test.describe('v0.78 明確分隔符規則', () => {
   test('多段翻譯 → systemInstruction 包含分隔符規則與正確段數', async () => {
     const texts = ['Hello world', 'Good morning', 'Thank you'];
-    pushResponse(`你好世界${DELIMITER}早安${DELIMITER}謝謝`);
+    pushResponse(`«1» 你好世界${DELIMITER}«2» 早安${DELIMITER}«3» 謝謝`);
     await translateBatch(texts, settings);
 
     const sys = lastSystemInstruction();
@@ -103,7 +103,7 @@ test.describe('v0.78 明確分隔符規則', () => {
 
   test('分隔符規則在 base 之後、其他規則之前', async () => {
     // 多段 + 含 placeholder → 分隔符規則應在佔位符規則之前
-    pushResponse(`⟦0⟧你好⟦/0⟧${DELIMITER}早安`);
+    pushResponse(`«1» ⟦0⟧你好⟦/0⟧${DELIMITER}«2» 早安`);
     await translateBatch(['⟦0⟧Hello⟦/0⟧', 'Good morning'], settings);
 
     const sys = lastSystemInstruction();
@@ -152,13 +152,35 @@ test.describe('v0.77 segment mismatch fallback', () => {
 
   test('段數正確 → 不觸發 fallback，直接回傳', async () => {
     const texts = ['Hello', 'World'];
-    pushResponse(`你好${DELIMITER}世界`);
+    pushResponse(`«1» 你好${DELIMITER}«2» 世界`);
 
     const result = await translateBatch(texts, settings);
 
     // 只有 1 次 API 呼叫
     expect(fetchCalls).toHaveLength(1);
     expect(result.translations).toEqual(['你好', '世界']);
+  });
+
+  test('序号完整但顺序颠倒 → 本地重排，不重发 API', async () => {
+    const texts = ['First', 'Second'];
+    pushResponse(`«2» 第二段${DELIMITER}«1» 第一段`);
+
+    const result = await translateBatch(texts, settings);
+
+    expect(fetchCalls).toHaveLength(1);
+    expect(result.translations).toEqual(['第一段', '第二段']);
+    expect(result.hadMismatch).toBe(false);
+  });
+
+  test('分隔符全丢但序号完整 → 本地恢复，不逐段重发', async () => {
+    const texts = ['First', 'Second', 'Third'];
+    pushResponse('«1» 甲«2» 乙«3» 丙');
+
+    const result = await translateBatch(texts, settings);
+
+    expect(fetchCalls).toHaveLength(1);
+    expect(result.translations).toEqual(['甲', '乙', '丙']);
+    expect(result.hadMismatch).toBe(false);
   });
 
   test('fallback 的每段呼叫是單段模式（不含分隔符規則）', async () => {

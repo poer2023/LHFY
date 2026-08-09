@@ -15,8 +15,9 @@
  *
  * 這組測試驗證 URL 輪詢在各種情境下的行為：
  *   1. 基本偵測：URL 變了 → 觸發 handleSpaNavigation
- *   2. 捲動跳過：已翻譯 + 有翻譯節點 → 視為捲動更新，不重設
- *   3. Legacy sticky 不再覆蓋捲動跳過：手動翻譯仍是一次性動作
+ *   2. 已有翻譯 marker 也不能吞掉 URL 變化：isolated world 無法可靠判斷
+ *      這是無限捲動還是真正的 MAIN-world 路由，因此必須重設再重新偵測
+ *   3. Legacy sticky 同樣不能讓新 route 延續舊翻譯狀態
  */
 
 const { createEnv, waitForCondition } = require('./helpers/create-env.cjs');
@@ -49,7 +50,7 @@ describe('v1.0.11: SPA URL 輪詢偵測', () => {
     expect(env.shinkansen.getState().translated).toBe(false);
   });
 
-  test('已翻譯 + 有翻譯節點 → URL 變化視為捲動更新，不重設', async () => {
+  test('已翻譯 + 有翻譯節點 → URL 變化仍重設，避免吞掉真正 SPA route', async () => {
     env = createEnv({ url: 'https://engadget.com/2026/04/article-1' });
 
     // 模擬：頁面已翻譯，且 DOM 裡有標記過的翻譯節點
@@ -68,19 +69,18 @@ describe('v1.0.11: SPA URL 輪詢偵測', () => {
     // 等輪詢觸發（500ms + buffer）
     await new Promise(r => setTimeout(r, 700));
 
-    // URL 輪詢偵測到變化，但因為 translated=true + 有翻譯節點，
-    // 判定為捲動型 URL 更新，只靜默同步 spaLastUrl，不呼叫 handleSpaNavigation。
-    // 證據：不會發出 CLEAR_BADGE
-    const clearBadgeCalls = env.chrome.runtime.sendMessage.mock.calls.filter(
-      ([msg]) => msg && msg.type === 'CLEAR_BADGE'
+    // Content script 位於 isolated world，無法可靠知道這次 replaceState 是
+    // 無限捲動還是真正導航。只看 translated marker 會把新 route 永久吞掉，
+    // 因此一律進入 handleSpaNavigation。
+    const resetSessionCalls = env.chrome.runtime.sendMessage.mock.calls.filter(
+      ([msg]) => msg && msg.type === 'RESET_TAB_TRANSLATION_SESSION'
     );
-    expect(clearBadgeCalls.length).toBe(0);
+    expect(resetSessionCalls.length).toBeGreaterThan(0);
 
-    // translated 狀態應保持不變
-    expect(env.shinkansen.getState().translated).toBe(true);
+    expect(env.shinkansen.getState().translated).toBe(false);
   });
 
-  test('已翻譯 + 有翻譯節點 + legacy sticky → 仍視為捲動更新，不重設', async () => {
+  test('已翻譯 + 有翻譯節點 + legacy sticky → 新 route 仍重設', async () => {
     env = createEnv({ url: 'https://mail.google.com/mail/u/0/#inbox' });
 
     // 模擬舊版殘留 sticky 狀態。現行語意下它不應讓後續 URL 變化自動續翻。
@@ -97,10 +97,10 @@ describe('v1.0.11: SPA URL 輪詢偵測', () => {
 
     await new Promise(r => setTimeout(r, 700));
 
-    const clearBadgeCalls = env.chrome.runtime.sendMessage.mock.calls.filter(
-      ([msg]) => msg && msg.type === 'CLEAR_BADGE'
+    const resetSessionCalls = env.chrome.runtime.sendMessage.mock.calls.filter(
+      ([msg]) => msg && msg.type === 'RESET_TAB_TRANSLATION_SESSION'
     );
-    expect(clearBadgeCalls.length).toBe(0);
-    expect(env.shinkansen.getState().translated).toBe(true);
+    expect(resetSessionCalls.length).toBeGreaterThan(0);
+    expect(env.shinkansen.getState().translated).toBe(false);
   });
 });

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Frame content script coverage</title>
+</head>
+<body data-frame-role="top">
+  <p>Top frame content is available to the extension.</p>
+  <iframe
+    id="normal-child"
+    title="Normal child frame"
+    src="iframe-content-child.html"
+  ></iframe>
+  <iframe
+    id="related-child"
+    title="Related srcdoc frame"
+    srcdoc="<!doctype html><html lang='en'><body data-frame-role='related'><p>Related srcdoc frame content is available to the extension.</p></body></html>"
+  ></iframe>
+</body>
+</html>

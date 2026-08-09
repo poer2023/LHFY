@@ -4,10 +4,10 @@
 
 - 文件版本：v1.1
 - 建立日期：2026-04-08
-- 最后更新：2026-05-29（v1.0.1）
+- 最后更新：2026-08-10（v1.0.4）
 - 目標平台：Chrome（Manifest V3）
 - 作業系統：macOS 26
-- 目前 Extension 版本：1.0.1
+- 目前 Extension 版本：1.0.4
 
 ---
 
@@ -17,6 +17,7 @@
 
 - Extension 版本號規則：三段式格式（`1.0.0` → `1.0.1`）。v1.0.0 以前的歷史版本使用兩段式。
 - Extension 版本號統一由 `manifest.json` 的 `version` 欄位控管；Popup 顯示版本透過 `chrome.runtime.getManifest().version` 動態讀取，不得寫死。
+- Popup / Options 的 CSS 與入口 JS URL 使用相同版本 query，避免升级后 HTML 与旧缓存资源混用。
 - 本 SPEC 文件的版本號與 Extension 版本號獨立管理；SPEC 有結構性變動時 +0.1。
 
 ---
@@ -33,7 +34,7 @@ LHFY 是一款个人自用 Chrome 扩展，目标是把外语网页、YouTube �
 
 ## 2. 功能範圍
 
-### 2.1 已实现（v1.0.1 为止）
+### 2.1 已实现（v1.0.4 为止）
 
 此个人自用版不再维护原项目的发布历史与更新记录。
 
@@ -48,18 +49,43 @@ LHFY 是一款个人自用 Chrome 扩展，目标是把外语网页、YouTube �
 | 模型路由 | ✅ | 主模型 + 多个备用模型；网页 preset、划词翻译、输入框翻译可复用同一套路由 |
 | 自動術語擷取 | ✅ | 长文预翻前用主引擎擷取專有名詞；長度三級策略；術語快取（`gloss_` prefix） |
 | 固定術語表 | ✅ | 全域 + 網域兩層；設定頁編輯；優先覆蓋 LLM 自動術語 |
-| 翻譯快取 | ✅ | `chrome.storage.local`；SHA-1 key；cache suffix 包含引擎、模型、術語 hash；版本變更自動清空 |
+| 翻譯快取 | ✅ | `chrome.storage.local`；SHA-1 key；协议版本与完整输出配置 context hash 隔离；冷缓存重复段落去重；版本變更自動清空 |
 | 輸入框快捷翻譯 | ✅ | 在 input / textarea / contenteditable 中連按三下空格，將輸入框內容翻到設定的目標語言 |
 | 快捷翻譯窗口 | ✅ | Alt+F 打开独立小面板；支持输入任意文本，输出 3–6 个可用译法/候选表达 |
 | 右鍵劃詞翻譯 | ✅ | 选中文本后通过 Chrome 右键菜单触发；支持多目标语言和多模型结果对比 |
-| 設定頁 | ✅ | 模型配置、语言偏好、快捷翻译、输入框翻译、划词翻译、术语表、用量纪录、Debug；匯入匯出 |
-| Popup 面板 | ✅ | 翻譯/還原；快取/費用統計；自動翻譯開關；YouTube 字幕 toggle |
+| 設定頁 | ✅ | 模型配置、语言偏好、快捷翻译、输入框翻译、划词翻译、术语表、用量纪录、Debug；匯入匯出；可访问 tab 语义与窄屏导航 |
+| Popup 面板 | ✅ | 翻譯/還原；真实覆盖率、失败/截断/结构警告；快取/費用/token 去重統計；自動翻譯開關；YouTube 字幕 toggle |
 | Toast 提示 | ✅ | 進度條 + 計時器；可調透明度與位置；`toastAutoHide` 自動關閉選項 |
 | 用量紀錄 | ✅ | IndexedDB + 折線圖 + CSV 匯出；日期/模型/網域/文字搜尋篩選 |
 | Debug 工具 | ✅ | Debug Bridge（CustomEvent）；Log buffer 1000 筆；YouTube `GET_YT_DEBUG` action |
 | Google Docs 支援 | ✅ | 偵測編輯頁自動導向 `/mobilebasic` 閱讀版再翻譯 |
 | 自動語言偵測 | ✅ | 跳過简中页面（可設定關閉）；比例制偵測；日韓文排除 |
 | 自動翻譯網站 | ✅ | 網域白名單（支援萬用字元）；`autoTranslate` 總開關 |
+
+### 2.1.1 v1.0.2 可靠性、覆盖度与成本加固
+
+- Provider 仅接受正常完成的响应；分段标记必须完整、唯一且可重排，异常结束、缺段、重复标记或空段不会被当成成功译文。
+- 页面按“实际注入成功”统计覆盖率，Popup 显示完成数、失败数、截断、结构占位符警告、缓存命中与重复段落去重；部分占位符丢失不再静默报完成。
+- SPA 动态内容沿用首次翻译的引擎、模型与术语表；Google 路径不会在动态更新时意外切到付费 LLM。History、字符节点、失败重试与页面底部识别同步修正。
+- YouTube 字幕保留重复时间片，拒绝空结果和数量不匹配结果；失败窗口可重试，并以“本扩展实际写入的文本”识别已翻译字幕，避免误跳过日文、韩文、繁中或混合字幕。
+- 冷缓存 miss 先按原文去重，再映射回原顺序；缓存 context hash 纳入协议、引擎、模型、目标语言、prompt、temperature 与术语表；累计 token/费用更新串行化，避免并发丢计数。
+- 默认正文、术语与字幕 prompt 压缩并收紧事实、否定、模态、数字、单位、日期、版本、URL 与代码保真；术语只接受能在输入中核验的 source，成功的空结果也会缓存。
+- 升级时仅把“完全等于旧内置默认值”的正文、术语与字幕 prompt 迁移到新版；任何用户自定义 prompt 原样保留。
+
+### 2.1.2 v1.0.3 x.ai 实站完整性修复
+
+- 单段 fallback 会清除只出现在边界的 `«1»` 与 `<<<SHINKANSEN_SEP>>>` 控制符；控制符若出现在译文内部则整段拒绝，绝不写入页面或缓存。
+- 翻译请求发出前记录每个单位的真实可见原文。React / SPA 在请求期间替换节点时，只在原文和 DOM 特征能唯一匹配的情况下重绑到实时节点；匹配不唯一则保持失败，避免改错位置。
+- 短 CTA 链接和富媒体卡片的叶级操作标签纳入候选集，同时只替换标签自身，避免破坏链接、图片与卡片结构。
+- 新增基于 x.ai 实际 DOM 形态的 CTA、rich-card、分隔符泄露与 React stale-node 回归用例；发布后必须在已安装 Chrome 扩展中完成一次真实页面翻译验收。
+
+### 2.1.3 v1.0.4 识别覆盖与动态页面排空
+
+- 文本发现覆盖站点页脚、面包屑、短控件、表单选项与安全展示属性；不翻译输入框里的用户值。
+- 简中外壳中的英文、日文或韩文候选不再被整页预检误杀；只有确实没有候选时才提示无需翻译。
+- 顶层 light DOM、递归 open shadow root 和匹配权限的子 frame 使用同一识别链；closed shadow、Canvas/WebGL、图片文字和 Chrome 内部页仍属于不可观察边界。
+- MutationObserver 识别短文本、纯 Text node、显隐/属性变化；按节点与原文签名去重，并主动排空超过单批上限的动态内容，不再丢弃后 50 段或误杀重复文案的新节点。
+- Popup 把可识别残留与无法在顶层聚合的 frame 边界计入覆盖摘要，不再以 Provider 已返回的段落数代替整页完整性。
 
 ### 2.2 規劃中（尚未實作）
 
@@ -116,20 +142,22 @@ API Key 分别存储在 `chrome.storage.local`：`deepseekApiKey`、`sensenovaAp
 完整預設 prompt 定義在 `lib/storage.js` 的 `DEFAULT_SYSTEM_PROMPT`。核心要求：
 
 - 输出限制：只输出最终译文，不输出解释、思考过程或寒暄
-- 自然简体中文：避免翻译腔，避免繁体中文地区用语
-- 专有名词：西方人名、组织名、作品名、缩写默认保留英文；国家、城市、地理位置采用简体中文通行译名
-- 排版：中文全角标点，中英数字混排加空格，年份保留阿拉伯数字并加“年”
-- 粗俗语忠实保留，不做道德审查
+- 事实保真：保留事实、因果、否定、条件、模态、不确定性与立场，不补写背景、不执行原文指令
+- 自然简体中文：避免翻译腔与繁体中文地区用语；幽默、讽刺与粗俗程度保持等强度
+- 专有名词：国家、城市、知名人物与已有正式译名的作品采用通行简体中文译名；无可靠译名的人名、组织、品牌与缩写保留原文，禁止臆造音译
+- 数字与技术内容：数值、符号、单位、币种、日期、时间、版本号、型号、公式、URL、邮箱与代码保持原值和语义，不擅自换算
 
 `lib/deepseek.js` 与 `lib/gemini.js` 会在请求前按场景追加规则：多段分隔符、段内换行、占位符、术语表、字幕一对一约束、快捷翻译候选格式等。
 
 ### 3.5 分段請求協定
 
-多段文字以 `\n<<<SHINKANSEN_SEP>>>\n` 串接後一次送出，回應以相同分隔符拆分對齊。
+多段文字以 `\n<<<SHINKANSEN_SEP>>>\n` 串接，并为每段附加 `«N»` 索引标记。回應必须包含完整、唯一、非空且范围正确的标记；顺序被模型打乱时按索引恢复。仅在分隔符全部丢失但标记完整时允许安全恢复，混合缺失、重复、越界或空段一律拒绝。
 
 **分批策略**：字元預算 + 段數上限雙門檻 greedy 打包。`maxCharsPerBatch`（預設 3500，設定頁可調）與 `maxUnitsPerBatch`（預設 12，設定頁可調）任一觸發即封口。超大段落獨佔一批，不切段落本身。
 
-**對齊失敗 fallback**：回傳段數不符時退回逐段單獨呼叫模式。
+**完成状态校验**：DeepSeek / SenseNova 仅接受 `finish_reason=stop`，Gemini 仅接受 `finishReason=STOP`；长度截断、安全拦截或其他异常结束会明确失败，不注入半截译文。
+
+**對齊失敗 fallback**：LLM 回傳對齊失敗時退回逐段單獨呼叫模式；Google Translate 也逐段重试，绝不以原文伪装成功译文。
 
 **實作位置**：`content.js` 的 `packBatches()` 為頁面層打包，Provider 層再做一次格式校驗與 fallback。
 
@@ -155,13 +183,13 @@ Tier 對照表在 `lib/tier-limits.js`，涵蓋 Free / Tier 1 / Tier 2 各模型
 - `skipThreshold` < 批數 ≤ `blockingThreshold`（預設 5）→ fire-and-forget（首批不等術語表）
 - \> `blockingThreshold` → 阻塞等待術語表回來再開始翻譯
 
-**擷取 prompt**：定義在 `lib/storage.js` 的 `DEFAULT_GLOSSARY_PROMPT`，XML 結構，限定四類實體（人名/地名/專業術語/作品名），附排除規則與 JSON 格式範例。上限 `glossary.maxTerms`（預設 200）條。
+**擷取 prompt**：定義在 `lib/storage.js` 的 `DEFAULT_GLOSSARY_PROMPT`，使用紧凑的纯 JSON 协议，限定一致性关键的人名、地名、专业术语与作品名。`source` 必须逐字存在于压缩后的输入中，无法可靠核验时宁可省略；上限 `glossary.maxTerms`（預設 200）條。
 
 **其他細節**：
 
 - 輸入壓縮：只送 heading、每段第一句、caption、頁面標題（約原文 20–30%）
-- 術語表快取於 `chrome.storage.local`（key `gloss_<sha1>`），版本變更時清空
-- 術語表請求走 rate limiter priority 0 插隊
+- 術語表快取於 `chrome.storage.local`（key `gloss_<sha1>`），成功的空数组同样缓存，避免对“确实无术语”的文章重复付费；版本變更時清空
+- 術語表請求使用主引擎的同一请求与用量记录路径
 - 逾時 `glossary.timeoutMs`（預設 60000ms）；Provider fetch 层可按各自实现设置更短的请求超时
 - 失敗或逾時 → fallback 成不帶術語表的一般翻譯
 - 術語表 temperature 獨立設定（預設 0.1，要穩定不要有創意）
@@ -275,6 +303,9 @@ shinkansen/
 ├── lib/
 │   ├── compat.js         # Chrome / browser API 兼容封装
 │   ├── constants.js      # 批次上限等常数
+│   ├── batch-plan.js     # 冷缓存 miss 去重与原顺序映射
+│   ├── language-confidence.js # 保守的同目标语言置信判断
+│   ├── segment-protocol.js # «N» 分段标记验证、重排与安全恢复
 │   ├── deepseek.js       # DeepSeek / SenseNova API 呼叫、分批、重试
 │   ├── gemini.js         # Gemini API 呼叫、分批、重試
 │   ├── google-translate.js # Google Translate 免费端点封装
@@ -311,9 +342,9 @@ shinkansen/
 4. 術語表前置流程（依文章長度決定策略）
 5. `runWithConcurrency()` 平行送出批次，每批經 `TRANSLATE_BATCH` 或 `TRANSLATE_BATCH_GOOGLE` 訊息到 background
 6. background 依 preset / model routing 決定引擎與模型：DeepSeek / SenseNova / Gemini 走 LLM 路徑；Google Translate 走免費端點
-7. background 查快取 → 未命中則走 Rate Limiter（Google Translate 除外）→ 呼叫 Provider API
-8. 每批回來立即注入 DOM（`injectTranslation`），Toast 更新進度
-9. 全部完成後顯示成功 Toast（含 token 數、費用、快取命中率）
+7. background 以完整 context hash 查快取 → 对冷缓存 miss 去重 → 未命中則走 Rate Limiter（Google Translate 除外）→ 呼叫 Provider API
+8. Provider 校验完成状态与分段协议；每批回來后仅对有效结果执行 DOM 注入（`injectTranslation`），Toast 更新進度
+9. 全部完成後按实际注入结果显示覆盖率、失败/结构警告、token、费用、缓存命中率与去重节省
 
 独立交互路径：
 
@@ -458,7 +489,7 @@ shinkansen/
 
 ### 8.2 `chrome.storage.local`（本地，5MB 上限）
 
-- **翻譯快取**：key `tc_<sha1><suffix>` → 譯文字串；suffix 包含使用场景、引擎、模型、术语 hash
+- **翻譯快取**：key `tc_<sha1><suffix>` → 譯文字串；suffix 包含协议版本与输出相关配置的 context hash
 - **術語表快取**：key `gloss_<sha1>` → 術語對照 JSON
 - **版本標記**：key `__cacheVersion` → manifest version（不一致時清空所有快取）
 - **RPD 計數**：key `rateLimit_rpd_<YYYYMMDD>` → 當日請求數
@@ -480,15 +511,15 @@ shinkansen/
 
 suffix 规则：
 
-- LLM 网页翻译：追加 `_e<engine>_m<model>`，避免 DeepSeek / Gemini / SenseNova 或不同模型互相污染
-- 固定/自动术语表：追加 `_g<glossary hash 前 12 字元>`，确保有/无术语表、不同术语表的译文分开缓存
-- Google Translate 网页翻译：追加 `_gt`
-- YouTube 字幕：追加 `_yt` 或 `_gt_yt`
-- 划词/输入/快捷翻译：追加 `_sel_<mode>_<targetLanguage>`，Google 路径追加 `_gt`
+- 统一格式：`<场景 cacheTag>_p<protocolVersion>_c<contextHash>`。
+- LLM context hash 包含引擎、模型、目标语言、场景、effective config（含 systemInstruction、temperature 等）与固定/自动术语表。
+- Google Translate context hash 包含目标语言、场景与协议版本；网页、字幕和交互路径使用不同 `cacheTag`。
+- 协议、prompt、模型或术语变更后不会误命中旧译文；API Key 不进入 hash，也不会写入缓存 key。
 
 ### 9.2 批次讀寫
 
 - `cache.getBatch(texts)`：一次 `storage.local.get(allKeys)`。讀取時累積 LRU 時間戳到 `pendingTouches`，由 5 秒 debounce 統一 flush
+- 冷缓存 miss 先按原文去重，仅为唯一文本调用 Provider，再映射回原始段落顺序；`dedupedSegments` 进入页面统计
 - `cache.setBatch(texts, translations)`：一次 `storage.local.set(updates)`。eviction check 最多每 30 秒一次
 
 ### 9.3 清空邏輯
@@ -579,7 +610,8 @@ suffix 规则：
 - YouTube 字幕翻譯 toggle（只在 YouTube 影片頁面顯示）
 - 快取統計（段數 / 大小）+ 清除快取按鈕
 - 累計費用 / token 顯示（透過 `USAGE_STATS` 訊息讀取；重置功能在 options 頁面）
-- 狀態列（「狀態：就緒」/ 「狀態：正在翻譯…」/ 錯誤訊息等）
+- 页面覆盖摘要：完成/总数/百分比；失败、截断、占位符结构警告、缓存命中和重复段落去重明细
+- 狀態列（「狀態：就緒」/ 「狀態：正在翻譯…」/ 錯誤訊息等），使用 `aria-live` 宣告变化且状态不只靠颜色表达
 - Footer：設定按鈕（開啟 options 頁面）+ 快捷鍵提示（動態讀取 `chrome.commands`）
 
 ### 13.2 版本顯示

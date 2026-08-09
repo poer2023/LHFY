@@ -7,13 +7,150 @@
   const STATE = SK.STATE;
 
   /**
-   * 保證同一個 element 只快照一次原始 innerHTML。
+   * 保證同一代 element 只快照一次原始 innerHTML。虚拟列表会复用同一
+   * 节点承载全新内容；若当前 DOM 已不再是上次译文，则刷新为新一代原文。
    */
   SK.snapshotOnce = function snapshotOnce(el) {
-    if (!STATE.originalHTML.has(el)) {
+    const previousTranslation = STATE.translatedHTML.get(el);
+    if (!STATE.originalHTML.has(el) ||
+        (previousTranslation !== undefined && el.innerHTML !== previousTranslation)) {
       STATE.originalHTML.set(el, el.innerHTML);
     }
   };
+
+  function attributeMapFor(stateMap, el) {
+    let values = stateMap.get(el);
+    if (!values) {
+      values = new Map();
+      stateMap.set(el, values);
+    }
+    return values;
+  }
+
+  function captureAttributeSnapshot(el, attribute) {
+    if (attribute === 'textContent') {
+      return { value: el.textContent || '' };
+    }
+    if (attribute === 'value') {
+      return {
+        hadAttribute: el.hasAttribute('value'),
+        value: el.getAttribute('value'),
+        propertyValue: typeof el.value === 'string' ? el.value : '',
+      };
+    }
+    return {
+      hadAttribute: el.hasAttribute(attribute),
+      value: el.getAttribute(attribute),
+    };
+  }
+
+  function readAttributeValue(el, attribute) {
+    if (attribute === 'textContent') return el.textContent || '';
+    if (attribute === 'value' && typeof el.value === 'string') return el.value;
+    return el.getAttribute(attribute);
+  }
+
+  function snapshotAttributeSource(el, attribute) {
+    const originals = attributeMapFor(STATE.originalAttributes, el);
+    const previousTranslation = STATE.translatedAttributes.get(el)?.get(attribute);
+    const currentValue = readAttributeValue(el, attribute);
+
+    // A framework may replace a previously translated label with genuinely
+    // new source text. Refresh the restore point for that new generation;
+    // otherwise "show original" would roll it back to a stale first render.
+    if (!originals.has(attribute) ||
+        (previousTranslation !== undefined && currentValue !== previousTranslation)) {
+      originals.set(attribute, captureAttributeSnapshot(el, attribute));
+    }
+  }
+
+  function applyAttributeValue(el, attribute, value) {
+    if (attribute === 'textContent') {
+      el.textContent = value;
+      return;
+    }
+    if (attribute === 'value') {
+      el.setAttribute('value', value);
+      el.value = value;
+      return;
+    }
+    el.setAttribute(attribute, value);
+  }
+
+  function restoreAttributeSnapshot(el, attribute, snapshot) {
+    if (attribute === 'textContent') {
+      el.textContent = snapshot.value;
+      return;
+    }
+    if (attribute === 'value') {
+      if (snapshot.hadAttribute) el.setAttribute('value', snapshot.value ?? '');
+      else el.removeAttribute('value');
+      if (typeof el.value === 'string') el.value = snapshot.propertyValue ?? '';
+      return;
+    }
+    if (snapshot.hadAttribute) el.setAttribute(attribute, snapshot.value ?? '');
+    else el.removeAttribute(attribute);
+  }
+
+  function isWithinRestoreRoot(el, root) {
+    if (!root) return true;
+    if (root.nodeType === Node.DOCUMENT_NODE) return el.ownerDocument === root;
+    return el === root || !!root.contains?.(el);
+  }
+
+  /** Restore only element DOM that still matches our last injected output. */
+  SK.restoreElementTranslations = function restoreElementTranslations(root) {
+    let restored = 0;
+    for (const [el, originalHTML] of Array.from(STATE.originalHTML.entries())) {
+      if (!isWithinRestoreRoot(el, root)) continue;
+      const translatedHTML = STATE.translatedHTML.get(el);
+      // A virtualized component may already contain a newer page-owned item.
+      // Never replace that newer generation with an older captured source.
+      if (translatedHTML !== undefined && el.innerHTML === translatedHTML) {
+        el.innerHTML = originalHTML;
+        restored++;
+      }
+      el.removeAttribute('data-shinkansen-translated');
+      STATE.originalHTML.delete(el);
+      STATE.translatedHTML.delete(el);
+    }
+    return restored;
+  };
+
+  /**
+   * Restore every translated display attribute (or only those under `root`).
+   * This is intentionally separate from innerHTML restoration so callers can
+   * use it from normal restore, cancellation and SPA reset paths.
+   */
+  SK.restoreAttributeTranslations = function restoreAttributeTranslations(root) {
+    let restored = 0;
+    for (const [el, originals] of Array.from(STATE.originalAttributes.entries())) {
+      if (!isWithinRestoreRoot(el, root)) continue;
+      const translatedValues = STATE.translatedAttributes.get(el);
+      for (const [attribute, snapshot] of originals) {
+        const translatedValue = translatedValues?.get(attribute);
+        // Preserve a newer page-owned value that arrived after our last
+        // translation. Only undo values that are still demonstrably ours.
+        if (translatedValue === undefined || readAttributeValue(el, attribute) !== translatedValue) continue;
+        restoreAttributeSnapshot(el, attribute, snapshot);
+        restored++;
+      }
+      STATE.originalAttributes.delete(el);
+      STATE.translatedAttributes.delete(el);
+    }
+    return restored;
+  };
+
+  function injectAttributeTranslation(unit, translation) {
+    const { el, attribute } = unit;
+    if (!el || !attribute) return { applied: false, integrity: 'invalid-attribute-unit' };
+    const cleaned = String(translation || '').replace(/\s+/g, ' ').trim();
+    if (!cleaned) return { applied: false, integrity: 'empty' };
+    snapshotAttributeSource(el, attribute);
+    applyAttributeValue(el, attribute, cleaned);
+    attributeMapFor(STATE.translatedAttributes, el).set(attribute, cleaned);
+    return { applied: true, integrity: 'complete' };
+  }
 
   /**
    * 「注入目標解析」——回答「要把譯文寫到哪個元素?」
@@ -164,6 +301,135 @@
     injectIntoTarget(target, frag);
   }
 
+  function normalizeMatchText(text) {
+    return String(text || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function rangeText(startNode, endNode) {
+    if (!startNode || !endNode) return '';
+    let text = '';
+    let node = startNode;
+    while (node) {
+      text += node.textContent || '';
+      if (node === endNode) break;
+      node = node.nextSibling;
+    }
+    return text;
+  }
+
+  function matchingFragmentRanges(el, expectedText) {
+    const matches = [];
+    let start = null;
+    let end = null;
+    const flush = () => {
+      if (start && normalizeMatchText(rangeText(start, end)) === expectedText) {
+        matches.push({ startNode: start, endNode: end });
+      }
+      start = null;
+      end = null;
+    };
+    for (const child of Array.from(el.childNodes || [])) {
+      if (SK.isInlineRunNode(child)) {
+        if (!start) start = child;
+        end = child;
+      } else {
+        flush();
+      }
+    }
+    flush();
+    return matches;
+  }
+
+  function candidateElementsFor(originalEl) {
+    if (!originalEl?.tagName) return [];
+    const doc = originalEl.ownerDocument || document;
+    const originalClass = typeof originalEl.className === 'string' ? originalEl.className : '';
+    const currentRoot = originalEl.getRootNode?.();
+    let roots;
+    if (
+      currentRoot?.querySelectorAll &&
+      (currentRoot.nodeType === Node.DOCUMENT_NODE || currentRoot.nodeType === Node.DOCUMENT_FRAGMENT_NODE)
+    ) {
+      roots = [currentRoot.nodeType === Node.DOCUMENT_NODE ? (currentRoot.body || currentRoot) : currentRoot];
+    } else {
+      // A detached node no longer remembers its former shadow root. Search all
+      // page translation roots rather than silently falling back to light DOM.
+      roots = SK.collectTranslationRoots?.(doc) || [doc.body || doc];
+    }
+    const all = [];
+    for (const root of roots) {
+      all.push(...Array.from(root.querySelectorAll(originalEl.tagName.toLowerCase())));
+    }
+    if (!originalClass) return all;
+    const sameClass = all.filter(el => el.className === originalClass);
+    return sameClass.length > 0 ? sameClass : all;
+  }
+
+  /**
+   * React hydration and SPA updates may replace nodes while the provider request
+   * is in flight. Rebind only when the captured source identifies one unique
+   * live target; ambiguity is reported as stale instead of translating the
+   * wrong element.
+   */
+  function resolveLiveUnit(unit, sourceText) {
+    if (!unit?.el) return null;
+    const expected = normalizeMatchText(sourceText);
+
+    if (unit.kind === 'attribute') {
+      const currentText = normalizeMatchText(SK.getUnitText(unit));
+      if (unit.el.isConnected && (!expected || currentText === expected)) {
+        return { unit, recovered: false };
+      }
+      if (!expected) return null;
+      const matches = candidateElementsFor(unit.el).filter(el =>
+        el.isConnected && normalizeMatchText(SK.getUnitText({ ...unit, el })) === expected
+      );
+      if (matches.length !== 1) return null;
+      return { unit: { ...unit, el: matches[0] }, recovered: true };
+    }
+
+    if (unit.kind !== 'fragment') {
+      if (unit.el.isConnected && (!expected || normalizeMatchText(unit.el.innerText || unit.el.textContent) === expected)) {
+        return { unit, recovered: false };
+      }
+      if (!expected) return null;
+      const matches = candidateElementsFor(unit.el).filter(el =>
+        el.isConnected && normalizeMatchText(el.innerText || el.textContent) === expected
+      );
+      if (matches.length !== 1) return null;
+      return { unit: { ...unit, el: matches[0] }, recovered: true };
+    }
+
+    const currentRangeIsLive = unit.startNode
+      && unit.endNode
+      && unit.startNode.parentNode === unit.el
+      && unit.endNode.parentNode === unit.el;
+    if (currentRangeIsLive && (!expected || normalizeMatchText(rangeText(unit.startNode, unit.endNode)) === expected)) {
+      return { unit, recovered: false };
+    }
+    if (!expected) return null;
+
+    const parents = unit.el.isConnected ? [unit.el] : candidateElementsFor(unit.el);
+    const matches = [];
+    for (const parent of parents) {
+      if (!parent.isConnected) continue;
+      for (const range of matchingFragmentRanges(parent, expected)) {
+        matches.push({ parent, ...range });
+      }
+    }
+    if (matches.length !== 1) return null;
+    const match = matches[0];
+    return {
+      unit: {
+        ...unit,
+        el: match.parent,
+        startNode: match.startNode,
+        endNode: match.endNode,
+      },
+      recovered: true,
+    };
+  }
+
   // ─── 主注入函式 ───────────────────────────────────────
 
   /**
@@ -228,26 +494,39 @@
     return frag;
   }
 
-  SK.injectTranslation = function injectTranslation(unit, translation, slots) {
-    if (!translation) return;
+  SK.injectTranslation = function injectTranslation(unit, translation, slots, sourceText) {
+    if (!translation) return { applied: false, integrity: 'empty' };
     // v1.4.8: 統一在注入入口規範化字面 \n（反斜線+n，兩字元）→ 真正換行符（U+000A）。
     // v1.4.6 在 deserializeWithPlaceholders（有 slots 路徑）加了同樣的規範化，
     // 但 fragment no-slots / element no-slots 路徑完全繞過 deserializeWithPlaceholders，
     // 導致字面 \n 殘留可見 DOM 字元。在此入口統一處理，覆蓋所有後續路徑。
     if (translation.includes('\\n')) translation = translation.replace(/\\n/g, '\n');
+    const live = resolveLiveUnit(unit, sourceText);
+    if (!live) return { applied: false, integrity: 'stale-unit' };
+    unit = live.unit;
+    const finish = result => ({ ...result, recoveredLiveUnit: live.recovered });
+    if (unit.kind === 'attribute') {
+      return finish(injectAttributeTranslation(unit, translation));
+    }
     if (unit.kind === 'fragment') {
-      return injectFragmentTranslation(unit, translation, slots);
+      return finish(injectFragmentTranslation(unit, translation, slots, sourceText));
     }
     const el = unit.el;
     SK.snapshotOnce(el);
 
     if (slots && slots.length > 0) {
-      const { frag, ok } = SK.deserializeWithPlaceholders(translation, slots);
+      const parsed = SK.deserializeWithPlaceholders(translation, slots);
+      const { frag, ok } = parsed;
       if (ok) {
         replaceNodeInPlace(el, frag);
         el.setAttribute('data-shinkansen-translated', '1');
         STATE.translatedHTML.set(el, el.innerHTML);
-        return;
+        return finish({
+          applied: true,
+          integrity: parsed.complete ? 'complete' : 'partial',
+          matchedSlots: parsed.matchedSlots,
+          expectedSlots: parsed.expected,
+        });
       }
       const cleaned = SK.stripStrayPlaceholderMarkers(translation);
       // v1.2.3: ok=false 時，嘗試從原始 DOM 找回 <a> 連結文字並重建連結結構
@@ -256,35 +535,39 @@
         replaceNodeInPlace(el, recovered);
         el.setAttribute('data-shinkansen-translated', '1');
         STATE.translatedHTML.set(el, el.innerHTML);
-        return;
+        return finish({ applied: true, integrity: 'recovered-link' });
       }
       plainTextFallback(el, cleaned);
       el.setAttribute('data-shinkansen-translated', '1');
       STATE.translatedHTML.set(el, el.innerHTML);
-      return;
+      return finish({ applied: true, integrity: 'plain-text-fallback' });
     }
 
     replaceTextInPlace(el, translation);
     el.setAttribute('data-shinkansen-translated', '1');
     STATE.translatedHTML.set(el, el.innerHTML);
+    return finish({ applied: true, integrity: 'complete' });
   };
 
-  function injectFragmentTranslation(unit, translation, slots) {
-    if (!translation) return;
+  function injectFragmentTranslation(unit, translation, slots, sourceText) {
+    if (!translation) return { applied: false, integrity: 'empty' };
     const { el, startNode, endNode } = unit;
 
-    if (!startNode || startNode.parentNode !== el) return;
+    if (!startNode || startNode.parentNode !== el) return { applied: false, integrity: 'stale-fragment' };
 
     SK.snapshotOnce(el);
 
     let newContent;
     if (slots && slots.length > 0) {
-      const { frag, ok } = SK.deserializeWithPlaceholders(translation, slots);
+      const parsed = SK.deserializeWithPlaceholders(translation, slots);
+      const { frag, ok } = parsed;
       if (ok) {
         newContent = frag;
+        var integrity = parsed.complete ? 'complete' : 'partial';
       } else {
         const cleaned = SK.stripStrayPlaceholderMarkers(translation);
         newContent = document.createTextNode(cleaned);
+        var integrity = 'plain-text-fallback';
       }
     } else {
       // v1.4.8: 無 slots 時也要把 \n 還原為 <br>（字面 \n 已在 injectTranslation 入口轉換完畢）
@@ -293,6 +576,7 @@
       } else {
         newContent = document.createTextNode(translation);
       }
+      var integrity = 'complete';
     }
 
     const anchor = endNode ? endNode.nextSibling : null;
@@ -306,11 +590,20 @@
     for (const n of toRemove) {
       if (n.parentNode === el) el.removeChild(n);
     }
+    const insertedNodes = newContent.nodeType === Node.DOCUMENT_FRAGMENT_NODE
+      ? Array.from(newContent.childNodes)
+      : [newContent];
     el.insertBefore(newContent, anchor);
+    for (const inserted of insertedNodes) {
+      SK.markTranslatedFragmentNode?.(inserted, sourceText);
+    }
+    STATE.translatedHTML.set(el, el.innerHTML);
+    return { applied: true, integrity };
   }
 
   // 暴露 resolveWriteTarget / injectIntoTarget 供 Debug API testInject 使用
   SK._resolveWriteTarget = resolveWriteTarget;
   SK._injectIntoTarget = injectIntoTarget;
+  SK._resolveLiveUnit = resolveLiveUnit;
 
 })(window.__SK);

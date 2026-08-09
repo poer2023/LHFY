@@ -268,10 +268,18 @@
     translation = SK.collapseCjkSpacesAroundPlaceholders(translation);
     translation = SK.selectBestSlotOccurrences(translation);
 
-    const matchedRef = { count: 0 };
+    const matchedRef = { count: 0, indexes: new Set() };
     const frag = parseSegment(translation, slots, matchedRef);
     const ok = matchedRef.count > 0;
-    return { frag, ok, matched: matchedRef.count };
+    const expected = Array.isArray(slots) ? slots.length : 0;
+    return {
+      frag,
+      ok,
+      matched: matchedRef.count,
+      matchedSlots: matchedRef.indexes.size,
+      expected,
+      complete: expected === 0 || matchedRef.indexes.size === expected,
+    };
   };
 
   function parseSegment(text, slots, matchedRef) {
@@ -311,6 +319,7 @@
         if (slot && slot.atomic && slot.node) {
           frag.appendChild(slot.node.cloneNode(true));
           matchedRef.count++;
+          matchedRef.indexes.add(idx);
         }
       } else {
         const idx = Number(m[1]);
@@ -322,9 +331,11 @@
           shell.appendChild(innerFrag);
           frag.appendChild(shell);
           matchedRef.count++;
+          matchedRef.indexes.add(idx);
         } else if (slot && slot.atomic && slot.node) {
           frag.appendChild(slot.node.cloneNode(true));
           matchedRef.count++;
+          matchedRef.indexes.add(idx);
         } else {
           const innerFrag = parseSegment(inner, slots, matchedRef);
           frag.appendChild(innerFrag);

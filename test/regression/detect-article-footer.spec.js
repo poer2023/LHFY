@@ -3,7 +3,7 @@
 // Fixture: test/regression/fixtures/article-footer.html
 // 結構特徵:
 //   <footer> 在 <main> 或 <article> 內 → 內容 footer（文章附屬資訊如刊登期數），應翻譯
-//   <footer> 不在 <main> 也不在 <article> 內 → 站底 footer（版權聲明、導覽連結），應跳過
+//   <footer> 不在 <main> 也不在 <article> 內 → 站底 footer（版權聲明、導覽連結），也屬可見內容
 //
 // v1.0.8 以前的 bug:
 //   SEMANTIC_CONTAINER_EXCLUDE_TAGS 含 FOOTER，一律 REJECT。
@@ -55,11 +55,11 @@ test('article-footer: main 內的 footer 段落必須被偵測為翻譯單位', 
   );
   expect(articlePrintUnit, '應偵測到 article 內 footer 含 "spring 2024" 的翻譯單位').toBeDefined();
 
-  // 斷言 3: #site-copyright（站底 footer 的 <p>）不應被偵測到
+  // 斷言 3: #site-copyright（站底 footer 的 <p>）也必須被偵測到
   const copyrightUnit = units.find((u) =>
     (u.textPreview || '').includes('Condé Nast')
   );
-  expect(copyrightUnit, '站底 footer 的文字不應被偵測').toBeUndefined();
+  expect(copyrightUnit, '站底 footer 的可見文字應被偵測').toBeDefined();
 
   // 斷言 4: 正常段落仍正常偵測
   const bodyUnit = units.find((u) =>

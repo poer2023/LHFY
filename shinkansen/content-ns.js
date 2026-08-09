@@ -20,8 +20,13 @@ if (window.__shinkansen_loaded) {
   SK.STATE = {
     translated: false,
     translatedBy: null,      // v1.4.0: 'deepseek' | 'gemini' | 'google' | null
+    translationRoute: null,  // 保持动态内容与首次翻译使用同一引擎/模型
+    lastTranslationStats: null, // Popup 展示真实覆盖率与结构完整性
     translating: false,      // v0.80: 翻譯進行中（防止重複觸發 + 支援中途取消）
     abortController: null,   // v0.80: AbortController，翻譯中按 Alt+S 或離開頁面時 abort
+    dynamicAbortController: null, // 当前已翻译页面的动态补扫会话
+    translationEpoch: 0,    // restore/navigation 后使迟到的 provider 响应失效
+    remainingUnitBudget: Infinity, // maxTranslateUnits 对整个页面会话生效
     cache: new Map(),       // 段落文字 → 譯文
     // 記錄每個被替換過的元素與它原本的 innerHTML，供還原使用。
     // v0.36 起改為 Map，key 是 element，value 是 originalHTML。這樣同一個
@@ -30,6 +35,18 @@ if (window.__shinkansen_loaded) {
     originalHTML: new Map(), // el → originalHTML
     // v1.0.14: 儲存翻譯後的 innerHTML，用於偵測框架覆寫並重新套用。
     translatedHTML: new Map(), // el → translatedHTML
+    // Attribute-like translation units cannot use innerHTML snapshots. Keep
+    // their original and translated values independently so restoring a page
+    // never overwrites user-entered form values or unrelated DOM state.
+    // Map<Element, Map<attribute, snapshot/value>>; `textContent` is the
+    // explicit pseudo-attribute used for an <option>'s visible label.
+    originalAttributes: new Map(),
+    translatedAttributes: new Map(),
+    // Top-level nodes inserted for fragment translations. The WeakMap stores
+    // the exact translated-node signature for that source generation. A
+    // virtualized list can reuse the same Text node for a different item; node
+    // identity alone must not make that novel source look already translated.
+    translatedFragmentNodes: new WeakMap(),
     // Legacy flags kept for restore/test compatibility. Webpage translation is one-shot;
     // SPA/new-tab auto-translate is controlled only by autoTranslate + domain whitelist.
     stickyTranslate: false,
@@ -74,6 +91,77 @@ if (window.__shinkansen_loaded) {
     } catch { /* 靜默 */ }
   };
 
+  /**
+   * 读取一个翻译单元的精确原文。fragment 只能读取 startNode 到 endNode，
+   * 不能读取整个父容器，否则同一容器的多个 fragment 会重复计费并污染术语输入。
+   */
+  SK.getUnitText = function getUnitText(unit) {
+    if (!unit) return '';
+    if (unit.kind === 'attribute') {
+      const el = unit.el;
+      const attribute = unit.attribute;
+      if (!el || !attribute) return '';
+      if (attribute === 'textContent') return (el.textContent || '').trim();
+      // Only input[type=button|submit|reset] is emitted as a value unit. Read
+      // the live property because it is the visible label, including browser
+      // defaults when the value attribute is absent.
+      if (attribute === 'value' && typeof el.value === 'string') {
+        return el.value.trim();
+      }
+      return (el.getAttribute?.(attribute) || '').trim();
+    }
+    if (unit.kind !== 'fragment') {
+      return (unit.el?.innerText || unit.el?.textContent || '').trim();
+    }
+    let text = '';
+    let node = unit.startNode;
+    while (node) {
+      text += node.textContent || '';
+      if (node === unit.endNode) break;
+      node = node.nextSibling;
+    }
+    return text.trim();
+  };
+
+  function fragmentNodeSignature(node) {
+    if (!node) return '';
+    return `${node.nodeType}:${node.textContent || ''}`;
+  }
+
+  /**
+   * Mark one top-level node produced by a fragment injection. Besides the
+   * translated output signature, retain the source signature and session epoch
+   * so the marker represents one concrete render generation, not node identity
+   * for the lifetime of a virtualized component.
+   */
+  SK.markTranslatedFragmentNode = function markTranslatedFragmentNode(node, sourceText = '') {
+    if (!node || !SK.STATE.translatedFragmentNodes?.set) return;
+    SK.STATE.translatedFragmentNodes.set(node, {
+      epoch: SK.STATE.translationEpoch || 0,
+      sourceSignature: String(sourceText || '').replace(/\s+/g, ' ').trim(),
+      translatedSignature: fragmentNodeSignature(node),
+    });
+  };
+
+  /**
+   * Return true only while the node still contains the exact fragment output
+   * recorded for the current translation generation. A changed nodeValue is
+   * page-owned novel content and is released immediately for SPA collection.
+   */
+  SK.isCurrentTranslatedFragmentNode = function isCurrentTranslatedFragmentNode(node) {
+    const generations = SK.STATE.translatedFragmentNodes;
+    const generation = generations?.get?.(node);
+    if (!generation) return false;
+    if (
+      generation.epoch !== (SK.STATE.translationEpoch || 0) ||
+      generation.translatedSignature !== fragmentNodeSignature(node)
+    ) {
+      generations.delete(node);
+      return false;
+    }
+    return true;
+  };
+
   // ─── 共用常數 ──────────────────────────────────────────
 
   // Block-level 標籤集合（v1.1.9 統一為 Set，移除舊版 Array 重複定義）
@@ -103,7 +191,9 @@ if (window.__shinkansen_loaded) {
   SK.SEMANTIC_CONTAINER_EXCLUDE_TAGS = new Set([]);
 
   // ARIA role 排除
-  SK.EXCLUDE_ROLES = new Set(['banner', 'search', 'grid']);
+  // Landmark roles are user-facing content, not technical chrome. Their
+  // containers are traversed and safe descendant leaves are collected.
+  SK.EXCLUDE_ROLES = new Set([]);
 
   // 豁免 isInteractiveWidgetContainer 檢查的標籤
   SK.WIDGET_CHECK_EXEMPT_TAGS = new Set([

@@ -2,8 +2,9 @@
 <html lang="zh-Hans">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LHFY</title>
-  <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="popup.css?v=1.0.4">
 </head>
 <body>
   <header>
@@ -12,50 +13,70 @@
   </header>
 
   <main>
-    <button id="translate-btn" class="primary">翻译本页</button>
-    <button id="edit-btn" class="secondary" hidden>编辑译文</button>
+    <section class="primary-actions" aria-label="页面翻译">
+      <button id="translate-btn" class="primary" type="button">翻译本页</button>
+      <button id="edit-btn" class="secondary" type="button" hidden>编辑译文</button>
+    </section>
 
-    <div class="row">
-      <label for="auto">自动翻译指定网站</label>
-      <input type="checkbox" id="auto">
-    </div>
-    <div class="site-rule" id="site-rule" hidden>
-      <div class="site-rule-info">
-        <span class="site-rule-label">当前网站</span>
-        <span id="site-host" class="site-host"></span>
-        <span id="site-rule-status" class="site-rule-status"></span>
+    <section id="translation-summary" class="translation-summary" aria-label="本次翻译结果" hidden>
+      <div class="summary-heading">
+        <span>页面覆盖</span>
+        <strong id="coverage-value">—</strong>
       </div>
-      <button id="site-rule-btn" class="secondary compact" type="button">加入白名单</button>
-    </div>
+      <div id="coverage-detail" class="summary-detail"></div>
+    </section>
 
-    <!-- v1.2.12: 只在 YouTube 页面时显示 -->
-    <div class="row" id="yt-subtitle-row" hidden>
-      <label for="yt-subtitle-toggle">YouTube 字幕翻译</label>
-      <input type="checkbox" id="yt-subtitle-toggle">
-    </div>
+    <section class="preference-group" aria-label="翻译偏好">
+      <div class="row">
+        <div class="control-copy">
+          <label for="auto">启用自动翻译</label>
+          <span class="control-help" id="auto-help">仅对白名单网站生效</span>
+        </div>
+        <input type="checkbox" id="auto" aria-describedby="auto-help">
+      </div>
+      <div class="site-rule" id="site-rule" hidden>
+        <div class="site-rule-info">
+          <span class="site-rule-label">当前网站</span>
+          <span id="site-host" class="site-host"></span>
+          <span id="site-rule-status" class="site-rule-status"></span>
+        </div>
+        <button id="site-rule-btn" class="secondary compact" type="button">加入白名单</button>
+      </div>
 
-    <div class="row">
-      <label for="glossary-toggle">术语表一致化</label>
-      <input type="checkbox" id="glossary-toggle">
-    </div>
+      <!-- v1.2.12: 只在 YouTube 页面时显示 -->
+      <div class="row" id="yt-subtitle-row" hidden>
+        <label for="yt-subtitle-toggle">YouTube 字幕翻译</label>
+        <input type="checkbox" id="yt-subtitle-toggle">
+      </div>
 
-    <div class="cache-row">
-      <span id="cache-info" class="cache-info">缓存：读取中…</span>
-      <button id="clear-cache-btn" class="link small">清除缓存</button>
-    </div>
+      <div class="row">
+        <div class="control-copy">
+          <label for="glossary-toggle">自动术语提取</label>
+          <span class="control-help" id="glossary-help">长文会额外调用一次模型</span>
+        </div>
+        <input type="checkbox" id="glossary-toggle" aria-describedby="glossary-help">
+      </div>
+    </section>
 
-    <div class="cache-row">
-      <span id="usage-info" class="cache-info">累计费用：读取中…</span>
-    </div>
+    <section class="stats" aria-label="缓存与用量">
+      <div class="cache-row">
+        <span id="cache-info" class="cache-info">缓存：读取中…</span>
+        <button id="clear-cache-btn" class="link small" type="button">清除缓存</button>
+      </div>
 
-    <div id="status" class="status">状态：就绪</div>
+      <div class="cache-row usage-row">
+        <span id="usage-info" class="cache-info">累计费用：读取中…</span>
+      </div>
+    </section>
+
+    <div id="status" class="status" role="status" aria-live="polite" aria-atomic="true">状态：就绪</div>
   </main>
 
   <footer>
-    <button id="options-btn" class="link">设置</button>
+    <button id="options-btn" class="link" type="button">设置</button>
     <span id="shortcut-hint" class="hint"></span>
   </footer>
 
-  <script type="module" src="popup.js"></script>
+  <script type="module" src="popup.js?v=1.0.4"></script>
 </body>
 </html>

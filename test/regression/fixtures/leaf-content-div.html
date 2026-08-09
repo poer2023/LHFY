@@ -15,12 +15,12 @@
 
     v1.0.8 修法：
       在 walker 和 leaf-content-anchor 之後，新增一輪 DIV 補抓：
-      無 block 祖先 + 無 block 後代 + 文字 >= 20 字 → 納入翻譯。
+      沒有已代表其文字的祖先單元 + 無 block 後代 → 納入翻譯，不再用長度丟掉短 UI 文案。
 
     斷言：
       - #deck-div（純文字 DIV，無 block 祖先）被偵測為翻譯單位
       - #normal-p（正常 <p>）也被偵測（不受影響）
-      - #short-div（< 20 字的 DIV）不被偵測
+      - #short-div（< 20 字的 DIV）也被偵測
       - #nested-div（有 <p> 祖先的 DIV）不被偵測（由 <p> 處理）
   -->
 
@@ -35,7 +35,7 @@
     <!-- 正常的 <p> 段落，walker 正規路徑收 -->
     <p id="normal-p">This is a normal paragraph inside the article body that should be detected by the regular walker path.</p>
 
-    <!-- 短文字的 DIV（< 20 字），不應被補抓 -->
+    <!-- 短文字的 DIV（< 20 字），仍是可見 UI 文案，應被補抓 -->
     <div id="short-div">Read More</div>
 
     <!-- 有子元素的 DIV（含 inline children），不應被補抓（避免破壞 inline 排版） -->

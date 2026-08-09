@@ -1,7 +1,7 @@
 // Regression: grid-cell-leaf-detection (對應 v1.0.21+v1.0.22 Gmail inbox grid cell 修正)
 //
 // Fixture: test/regression/fixtures/grid-cell-leaf.html
-// 結構: <table role="grid"> 內的 <td> 不整體偵測,但 leaf <span> >= 15 字被補抓
+// 結構: <table role="grid"> 內的 <td> 不整體偵測,但可見 leaf <span> 被補抓
 //
 // 結構通則 (不綁站名): ARIA role="grid" 標記的是互動式資料格 (email 列表、
 // 檔案管理器等),cell 內容是獨立資料欄位,翻譯整個 <td> 會摧毀欄位結構。
@@ -12,7 +12,7 @@ import { getShinkansenEvaluator } from './helpers/run-inject.js';
 
 const FIXTURE = 'grid-cell-leaf';
 
-test('grid-cell-leaf: role="grid" 的 <td> 不整體偵測,但 leaf span >= 15 字被補抓', async ({
+test('grid-cell-leaf: role="grid" 的 <td> 不整體偵測,但長短可見 leaf 都被補抓', async ({
   context,
   localServer,
 }) => {
@@ -61,18 +61,18 @@ test('grid-cell-leaf: role="grid" 的 <td> 不整體偵測,但 leaf span >= 15 �
     'leaf #preview-text (含短文字子元素,總文字 >= 15 字元) 應該被偵測到',
   ).toBeDefined();
 
-  // 斷言 5: 短文字 leaf 不被偵測（寄件者、日期）
+  // 斷言 5: 短文字 leaf 也被偵測（寄件者、日期）
   const senderUnit = units.find((u) => /#sender-name/.test(u.selectorPath || ''));
   expect(
     senderUnit,
-    '短文字 #sender-name (< 15 字元) 不應被偵測',
-  ).toBeUndefined();
+    '短文字 #sender-name 也是可見資料欄位，應被偵測',
+  ).toBeDefined();
 
   const dateUnit = units.find((u) => /#date-text/.test(u.selectorPath || ''));
   expect(
     dateUnit,
-    '短文字 #date-text (< 15 字元) 不應被偵測',
-  ).toBeUndefined();
+    '短文字 #date-text 也是可見資料欄位，應被偵測',
+  ).toBeDefined();
 
   // 斷言 6: 非 role="grid" 的正常表格 <td> 內容仍被偵測
   const normalTableUnit = units.find((u) => /#normal-table-text/.test(u.selectorPath || ''));

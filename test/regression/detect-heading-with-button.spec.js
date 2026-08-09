@@ -54,11 +54,12 @@ test('heading-with-button: 含 button 的 H4 必須被偵測為翻譯單位', as
   );
   expect(normalHeading, '正常 H3 標題應被偵測').toBeDefined();
 
-  // 斷言 3: #widget-card（LI 含 Follow button）不應被偵測（真正的 widget）
+  // 斷言 3: widget 容器本身不整塊翻譯，但其中安全文字葉節點仍應被偵測。
+  // 這可避免整塊 innerHTML 注入破壞互動，同時不漏掉人名與短按鈕文案。
   const widgetUnit = units.find((u) =>
     (u.textPreview || '').includes('John Doe')
   );
-  expect(widgetUnit, '含 Follow button 的 LI widget 不應被偵測').toBeUndefined();
+  expect(widgetUnit, '含 Follow button 的 widget 內安全文字葉節點應被偵測').toBeDefined();
 
   await page.close();
 });

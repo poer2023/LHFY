@@ -12,6 +12,51 @@ import {
 const $ = (id) => document.getElementById(id);
 const statusEl = $('status');
 
+function setStatus(message, tone = 'neutral') {
+  statusEl.textContent = message;
+  if (tone === 'neutral') delete statusEl.dataset.tone;
+  else statusEl.dataset.tone = tone;
+}
+
+function renderCoverage(stats) {
+  const card = $('translation-summary');
+  if (!stats || !Number.isFinite(Number(stats.total)) || Number(stats.total) <= 0) {
+    card.hidden = true;
+    return;
+  }
+  const total = Number(stats.total);
+  const done = Math.max(0, Number(stats.done) || 0);
+  const failed = Math.max(0, Number(stats.failed) || 0);
+  const truncated = Math.max(0, Number(stats.truncated) || 0);
+  const integrityWarnings = Math.max(0, Number(stats.integrityWarnings) || 0);
+  const residualEligible = Math.max(0, Number(stats.residualEligible) || 0);
+  const inaccessibleFrameCount = Math.max(0, Number(stats.inaccessibleFrameCount) || 0);
+  // total already includes initial failed/truncated units, and the residual
+  // audit normally rediscovers those same nodes. Count each observable unit
+  // once instead of depressing coverage by adding both reason and residual.
+  const observableTotal = Math.max(total, done + residualEligible);
+  const percent = observableTotal > 0
+    ? Math.min(100, Math.round((done / observableTotal) * 100))
+    : 0;
+  $('coverage-value').textContent = `${done} / ${observableTotal} 段 · ${percent}%`;
+
+  const details = [];
+  if (failed > 0) details.push(`${failed} 段未成功`);
+  if (truncated > 0) details.push(`${truncated} 段因上限跳过`);
+  if (integrityWarnings > 0) details.push(`${integrityWarnings} 段结构需复核`);
+  if (residualEligible > 0) details.push(`${residualEligible} 处可识别外文待补扫`);
+  if (inaccessibleFrameCount > 0) details.push(`${inaccessibleFrameCount} 个跨域 frame 需分帧核对`);
+  if ((stats.cacheHits || 0) > 0) details.push(`${stats.cacheHits} 段缓存命中`);
+  if ((stats.dedupedSegments || 0) > 0) details.push(`${stats.dedupedSegments} 段重复内容已去重`);
+  if (details.length === 0) details.push('覆盖与结构检查通过');
+  $('coverage-detail').textContent = details.join(' · ');
+  card.dataset.tone = failed > 0 || truncated > 0 || integrityWarnings > 0 ||
+    residualEligible > 0 || inaccessibleFrameCount > 0
+    ? 'warning'
+    : 'success';
+  card.hidden = false;
+}
+
 function normalizeWhitelist(list) {
   const seen = new Set();
   const out = [];
@@ -138,7 +183,12 @@ async function refreshTranslateButton() {
   try {
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
     if (!tab?.id) return;
-    const resp = await browser.tabs.sendMessage(tab.id, { type: 'GET_STATE' });
+    // The service worker aggregates independently reported top/child frames.
+    const resp = await browser.runtime.sendMessage({
+      type: 'GET_TAB_TRANSLATION_STATE',
+      payload: { tabId: tab.id },
+    });
+    renderCoverage(resp?.coverage);
     if (resp?.translated) {
       btn.textContent = '显示原文';
       btn.dataset.mode = 'restore';
@@ -156,6 +206,7 @@ async function refreshTranslateButton() {
     btn.textContent = '翻译本页';
     btn.dataset.mode = 'translate';
     editBtn.hidden = true;
+    renderCoverage(null);
   }
 }
 
@@ -218,8 +269,7 @@ async function init() {
   const requiredKey = primaryEngine === 'gemini' ? (geminiApiKey || legacyApiKey) : deepseekApiKey;
   if (!requiredKey) {
     const label = primaryEngine === 'gemini' ? 'Gemini' : 'DeepSeek';
-    statusEl.textContent = `状态：⚠ 尚未设置 ${label} API Key`;
-    statusEl.style.color = '#ff3b30';
+    setStatus(`状态：尚未设置 ${label} API Key`, 'error');
   }
 
   refreshCacheInfo();
@@ -232,14 +282,21 @@ $('translate-btn').addEventListener('click', async () => {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) return;
   const mode = $('translate-btn').dataset.mode;
-  statusEl.textContent = mode === 'restore' ? '状态：正在还原原文…' : '状态：正在翻译…';
+  setStatus(mode === 'restore' ? '状态：正在还原原文…' : '状态：正在翻译…');
   try {
-    // TOGGLE_TRANSLATE 在 content.js 是 toggle 行為：已翻譯 → 還原，反之翻譯
-    await browser.tabs.sendMessage(tab.id, { type: 'TOGGLE_TRANSLATE' });
+    await browser.runtime.sendMessage({
+      type: 'RESET_TAB_TRANSLATION_SESSION',
+      payload: { tabId: tab.id, clearCoverage: false },
+    });
+    // Explicit intent keeps every injected frame in the same state even when
+    // one frame had no eligible text during the previous pass.
+    await browser.tabs.sendMessage(tab.id, {
+      type: mode === 'restore' ? 'RESTORE' : 'TRANSLATE',
+      ...(mode === 'restore' ? {} : { payload: { slot: 2 } }),
+    });
     window.close();
   } catch (err) {
-    statusEl.textContent = '状态：无法在此页面执行，请刷新后重试';
-    statusEl.style.color = '#ff3b30';
+    setStatus('状态：无法在此页面执行，请刷新后重试', 'error');
   }
 });
 
@@ -263,8 +320,7 @@ $('site-rule-btn').addEventListener('click', async () => {
     $('auto').checked = true;
   }
   await browser.storage.sync.set({ domainRules: { ...domainRules, whitelist: nextWhitelist } });
-  statusEl.textContent = matchedPattern ? '状态：已移出自动翻译白名单' : '状态：已加入自动翻译白名单';
-  statusEl.style.color = '#166534';
+  setStatus(matchedPattern ? '状态：已移出自动翻译白名单' : '状态：已加入自动翻译白名单', 'success');
   refreshSiteRule();
 });
 
@@ -300,8 +356,7 @@ $('yt-subtitle-toggle').addEventListener('change', async (e) => {
       }).catch(() => {});
     }
   } catch (err) {
-    statusEl.textContent = '状态：无法切换字幕翻译，请刷新页面';
-    statusEl.style.color = '#ff3b30';
+    setStatus('状态：无法切换字幕翻译，请刷新页面', 'error');
   }
 });
 
@@ -317,14 +372,12 @@ $('edit-btn').addEventListener('click', async () => {
     const resp = await browser.tabs.sendMessage(tab.id, { type: 'TOGGLE_EDIT_MODE' });
     if (resp?.ok) {
       $('edit-btn').textContent = resp.editing ? '结束编辑' : '编辑译文';
-      statusEl.textContent = resp.editing
+      setStatus(resp.editing
         ? `状态：编辑模式（${resp.elements} 个区块可编辑）`
-        : '状态：已结束编辑';
-      statusEl.style.color = resp.editing ? '#166534' : '#6b7280';
+        : '状态：已结束编辑', resp.editing ? 'success' : 'neutral');
     }
   } catch {
-    statusEl.textContent = '状态：无法切换编辑模式';
-    statusEl.style.color = '#ff3b30';
+    setStatus('状态：无法切换编辑模式', 'error');
   }
 });
 
@@ -332,12 +385,10 @@ $('clear-cache-btn').addEventListener('click', async () => {
   if (!confirm('确定要清除所有翻译缓存吗？清除后下次翻译会重新调用 API。')) return;
   const resp = await browser.runtime.sendMessage({ type: 'CLEAR_CACHE' });
   if (resp?.ok) {
-    statusEl.textContent = `状态：已清除 ${resp.removed} 条缓存`;
-    statusEl.style.color = '#166534';
+    setStatus(`状态：已清除 ${resp.removed} 条缓存`, 'success');
     refreshCacheInfo();
   } else {
-    statusEl.textContent = '状态：清除失败 — ' + (resp?.error || '未知错误');
-    statusEl.style.color = '#ff3b30';
+    setStatus('状态：清除失败 — ' + (resp?.error || '未知错误'), 'error');
   }
 });
 

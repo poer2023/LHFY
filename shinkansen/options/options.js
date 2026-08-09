@@ -1888,9 +1888,21 @@ function updateDirtySummary() {
   showSaveBar('dirty', '', fields);
 }
 
-function activateTab(tabId) {
-  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabId));
-  document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === `tab-${tabId}`));
+function activateTab(tabId, { focusTab = false } = {}) {
+  let activeButton = null;
+  document.querySelectorAll('.tab-btn').forEach((button) => {
+    const active = button.dataset.tab === tabId;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', String(active));
+    button.tabIndex = active ? 0 : -1;
+    if (active) activeButton = button;
+  });
+  document.querySelectorAll('.tab-panel').forEach((panel) => {
+    const active = panel.id === `tab-${tabId}`;
+    panel.classList.toggle('active', active);
+    panel.hidden = !active;
+  });
+  if (focusTab) activeButton?.focus();
   if (tabId === 'usage') loadUsageData();
   if (tabId === 'log') startLogPolling();
   else stopLogPolling();
@@ -2666,9 +2678,34 @@ $('fixed-domain-tbody').addEventListener('focusout', () => {
 // ═══════════════════════════════════════════════════════════
 
 // ─── Tab 切換 ────────────────────────────────────────────
-document.querySelectorAll('.tab-btn').forEach(btn => {
+const tabList = document.querySelector('.tab-bar');
+const tabButtons = [...document.querySelectorAll('.tab-btn')];
+const narrowTabLayout = globalThis.matchMedia?.('(max-width: 980px)') || null;
+
+function syncTabListOrientation() {
+  tabList?.setAttribute('aria-orientation', narrowTabLayout?.matches ? 'horizontal' : 'vertical');
+}
+
+syncTabListOrientation();
+narrowTabLayout?.addEventListener?.('change', syncTabListOrientation);
+
+tabButtons.forEach((btn, index) => {
   btn.addEventListener('click', () => {
     activateTab(btn.dataset.tab);
+  });
+  btn.addEventListener('keydown', (event) => {
+    let targetIndex = null;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') targetIndex = (index + 1) % tabButtons.length;
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') targetIndex = (index - 1 + tabButtons.length) % tabButtons.length;
+    if (event.key === 'Home') targetIndex = 0;
+    if (event.key === 'End') targetIndex = tabButtons.length - 1;
+    if (targetIndex == null) return;
+    event.preventDefault();
+    const target = tabButtons[targetIndex];
+    activateTab(target.dataset.tab, { focusTab: true });
+    if (narrowTabLayout?.matches) {
+      target.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+    }
   });
 });
 
@@ -2776,8 +2813,8 @@ function renderChart(data) {
         {
           label: 'Tokens',
           data: tokenData,
-          borderColor: '#166534',
-          backgroundColor: 'rgba(22, 101, 52, 0.08)',
+          borderColor: '#111827',
+          backgroundColor: 'rgba(17, 24, 39, 0.05)',
           fill: true,
           tension: 0.3,
           yAxisID: 'y',
@@ -2787,8 +2824,8 @@ function renderChart(data) {
         {
           label: `费用（${getCurrencyDisplaySetting()}）`,
           data: costData,
-          borderColor: '#4d7c0f',
-          backgroundColor: 'rgba(77, 124, 15, 0.08)',
+          borderColor: '#9ca3af',
+          backgroundColor: 'rgba(156, 163, 175, 0.08)',
           fill: true,
           tension: 0.3,
           yAxisID: 'y1',
@@ -2829,6 +2866,7 @@ function renderChart(data) {
         x: {
           ticks: {
             font: { size: 10 },
+            color: '#9ca3af',
             maxTicksLimit: 12,
             maxRotation: 0,
           },
@@ -2838,11 +2876,13 @@ function renderChart(data) {
           type: 'linear',
           position: 'left',
           beginAtZero: true,
+          grid: { color: '#f3f4f6' },
           ticks: {
             font: { size: 10 },
+            color: '#9ca3af',
             callback: (v) => formatTokens(v),
           },
-          title: { display: true, text: 'Tokens', font: { size: 10 }, color: '#166534' },
+          title: { display: true, text: 'Tokens', font: { size: 10 }, color: '#9ca3af' },
         },
         y1: {
           type: 'linear',
@@ -2851,9 +2891,10 @@ function renderChart(data) {
           grid: { drawOnChartArea: false },
           ticks: {
             font: { size: 10 },
+            color: '#9ca3af',
             callback: (v) => formatConfiguredMoney(Number(v)),
           },
-          title: { display: true, text: getCurrencyDisplaySetting(), font: { size: 10 }, color: '#4d7c0f' },
+          title: { display: true, text: getCurrencyDisplaySetting(), font: { size: 10 }, color: '#9ca3af' },
         },
       },
     },

@@ -44,13 +44,42 @@ export async function translateGoogleBatch(texts, targetLanguage = 'zh-CN') {
   // ─── 逐組翻譯，合併回原索引 ──────────────────────────────────
   for (const group of groups) {
     const joined = group.map(g => g.text).join(SEP);
-    const parts = await _fetchTranslate(joined, targetLanguage);
+    let parts = await _fetchTranslate(joined, targetLanguage);
+
+    // Google 有時會移除或改寫 invisible separator。數量不符時不能用
+    // `parts[j] ?? source` 假裝成功，否則原文會被上層當譯文永久寫入快取。
+    if (!isAlignedGoogleResult(parts, group)) {
+      if (group.length === 1) {
+        throw new Error('Google Translate 返回空内容或无法对齐单段译文。');
+      }
+
+      const aligned = [];
+      for (const item of group) {
+        const single = await _fetchTranslate(item.text, targetLanguage);
+        if (!isAlignedGoogleResult(single, [item])) {
+          throw new Error(`Google Translate 逐段回退仍无法对齐译文（第 ${item.idx + 1} 段）。`);
+        }
+        aligned.push(single[0]);
+      }
+      parts = aligned;
+    }
+
     group.forEach((g, j) => {
-      result[g.idx] = parts[j] ?? g.text; // 解析失敗時 fallback 原文
+      result[g.idx] = parts[j];
     });
   }
 
   return { translations: result, chars: totalChars };
+}
+
+function isAlignedGoogleResult(parts, group) {
+  if (!Array.isArray(parts) || parts.length !== group.length) return false;
+  return parts.every((part, index) => {
+    if (typeof part !== 'string') return false;
+    // Empty source is allowed to stay empty. A non-empty source producing an
+    // empty translation is malformed and must never be cached as a success.
+    return !group[index].text.trim() || part.trim().length > 0;
+  });
 }
 
 /**

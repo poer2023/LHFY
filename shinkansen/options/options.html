@@ -2,8 +2,9 @@
 <html lang="zh-Hans">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LHFY 设置</title>
-  <link rel="stylesheet" href="options.css">
+  <link rel="stylesheet" href="options.css?v=1.0.4">
 </head>
 <body>
   <!-- v0.94: 保存状态提示条（fixed 在页面顶端） -->
@@ -12,11 +13,12 @@
   <div class="container">
     <h1 class="brand-block">
       <img src="../icons/lhfy-logo.png" alt="LHFY" class="brand-logo">
+      <span class="brand-name">LHFY</span>
     </h1>
 
     <!-- v0.86: Tab 切换列（v1.0.28: 设置拆为常规设置 + Gemini；v1.0.29: 新增术语表） -->
-    <nav class="tab-bar">
-      <button class="tab-btn active" data-tab="settings">
+    <nav class="tab-bar" role="tablist" aria-label="设置分类" aria-orientation="vertical">
+      <button class="tab-btn active" id="tab-settings-tab" type="button" role="tab" aria-selected="true" aria-controls="tab-settings" tabindex="0" data-tab="settings">
         <span class="tab-label">
           <span class="tab-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="M12 15.5A3.5 3.5 0 1 0 12 8a3.5 3.5 0 0 0 0 7.5Z"></path><path d="M19.4 15a1.8 1.8 0 0 0 .36 1.98l.05.05a2.1 2.1 0 1 1-2.97 2.97l-.05-.05a1.8 1.8 0 0 0-1.98-.36 1.8 1.8 0 0 0-1.09 1.65V21a2.1 2.1 0 1 1-4.2 0v-.08a1.8 1.8 0 0 0-1.18-1.65 1.8 1.8 0 0 0-1.98.36l-.05.05a2.1 2.1 0 1 1-2.97-2.97l.05-.05a1.8 1.8 0 0 0 .36-1.98 1.8 1.8 0 0 0-1.65-1.09H3a2.1 2.1 0 1 1 0-4.2h.08a1.8 1.8 0 0 0 1.65-1.18 1.8 1.8 0 0 0-.36-1.98l-.05-.05A2.1 2.1 0 1 1 7.3 3.2l.05.05a1.8 1.8 0 0 0 1.98.36H9.4A1.8 1.8 0 0 0 10.5 2V2a2.1 2.1 0 1 1 4.2 0v.08a1.8 1.8 0 0 0 1.09 1.65 1.8 1.8 0 0 0 1.98-.36l.05-.05a2.1 2.1 0 1 1 2.97 2.97l-.05.05a1.8 1.8 0 0 0-.36 1.98v.08A1.8 1.8 0 0 0 22 10.5h0a2.1 2.1 0 1 1 0 4.2h-.08A1.8 1.8 0 0 0 19.4 15Z"></path></svg>
@@ -24,7 +26,7 @@
           <span>常规设置</span>
         </span>
       </button>
-      <button class="tab-btn" data-tab="gemini">
+      <button class="tab-btn" id="tab-gemini-tab" type="button" role="tab" aria-selected="false" aria-controls="tab-gemini" tabindex="-1" data-tab="gemini">
         <span class="tab-label">
           <span class="tab-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="m21 16-9 5-9-5"></path><path d="m21 12-9 5-9-5"></path><path d="M12 3 3 8l9 5 9-5-9-5Z"></path></svg>
@@ -32,7 +34,7 @@
           <span>模型</span>
         </span>
       </button>
-      <button class="tab-btn" data-tab="shortcuts">
+      <button class="tab-btn" id="tab-shortcuts-tab" type="button" role="tab" aria-selected="false" aria-controls="tab-shortcuts" tabindex="-1" data-tab="shortcuts">
         <span class="tab-label">
           <span class="tab-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M7 9h.01"></path><path d="M11 9h.01"></path><path d="M15 9h.01"></path><path d="M19 9h.01"></path><path d="M7 13h.01"></path><path d="M11 13h6"></path></svg>
@@ -40,7 +42,7 @@
           <span>快捷键</span>
         </span>
       </button>
-      <button class="tab-btn" data-tab="selection">
+      <button class="tab-btn" id="tab-selection-tab" type="button" role="tab" aria-selected="false" aria-controls="tab-selection" tabindex="-1" data-tab="selection">
         <span class="tab-label">
           <span class="tab-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="M4 19V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14"></path><path d="M8 15h8"></path><path d="M9 11l3-6 3 6"></path><path d="M10 9h4"></path></svg>
@@ -48,7 +50,7 @@
           <span>划词翻译</span>
         </span>
       </button>
-      <button class="tab-btn" data-tab="glossary">
+      <button class="tab-btn" id="tab-glossary-tab" type="button" role="tab" aria-selected="false" aria-controls="tab-glossary" tabindex="-1" data-tab="glossary">
         <span class="tab-label">
           <span class="tab-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"></path><path d="M8 7h8"></path><path d="M8 11h6"></path></svg>
@@ -56,7 +58,7 @@
           <span>术语表</span>
         </span>
       </button>
-      <button class="tab-btn" data-tab="youtube">
+      <button class="tab-btn" id="tab-youtube-tab" type="button" role="tab" aria-selected="false" aria-controls="tab-youtube" tabindex="-1" data-tab="youtube">
         <span class="tab-label">
           <span class="tab-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"></rect><path d="m10 9 5 3-5 3V9Z"></path></svg>
@@ -64,7 +66,7 @@
           <span>YouTube 字幕</span>
         </span>
       </button>
-      <button class="tab-btn" data-tab="usage">
+      <button class="tab-btn" id="tab-usage-tab" type="button" role="tab" aria-selected="false" aria-controls="tab-usage" tabindex="-1" data-tab="usage">
         <span class="tab-label">
           <span class="tab-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="M4 20V10"></path><path d="M10 20V4"></path><path d="M16 20v-7"></path><path d="M22 20H2"></path></svg>
@@ -72,7 +74,7 @@
           <span>用量记录</span>
         </span>
       </button>
-      <button class="tab-btn" data-tab="log">
+      <button class="tab-btn" id="tab-log-tab" type="button" role="tab" aria-selected="false" aria-controls="tab-log" tabindex="-1" data-tab="log">
         <span class="tab-label">
           <span class="tab-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="m16 18 6-6-6-6"></path><path d="m8 6-6 6 6 6"></path><path d="m14 4-4 16"></path></svg>
@@ -83,7 +85,7 @@
     </nav>
 
     <!-- ═══ 常规设置分页 ═══ -->
-    <div id="tab-settings" class="tab-panel active" data-title="常规设置">
+    <div id="tab-settings" class="tab-panel active" role="tabpanel" aria-labelledby="tab-settings-tab" data-title="常规设置">
 
     <section class="home-module model-routing-section">
       <div class="home-module-heading">
@@ -159,7 +161,7 @@
         网站白名单
         <textarea id="whitelist" rows="5" placeholder="en.wikipedia.org&#10;medium.com&#10;*.example.com"></textarea>
       </label>
-      <small class="muted">每行一个域名，支持 *.example.com；只有总开关开启且域名命中时才会自动翻译。</small>
+      <small class="muted critical-help">每行一个域名，支持 *.example.com；只有总开关开启且域名命中时才会自动翻译。</small>
     </section>
 
     <section hidden>
@@ -179,7 +181,7 @@
     </div><!-- /tab-settings -->
 
     <!-- ═══ 快捷键分页 ═══ -->
-    <div id="tab-shortcuts" class="tab-panel" data-title="快捷键">
+    <div id="tab-shortcuts" class="tab-panel" role="tabpanel" aria-labelledby="tab-shortcuts-tab" data-title="快捷键" hidden>
 
     <section>
       <h2>网页翻译快捷键</h2>
@@ -314,7 +316,7 @@
     </div><!-- /tab-shortcuts -->
 
     <!-- ═══ 划词翻译分页 ═══ -->
-    <div id="tab-selection" class="tab-panel" data-title="划词翻译">
+    <div id="tab-selection" class="tab-panel" role="tabpanel" aria-labelledby="tab-selection-tab" data-title="划词翻译" hidden>
 
     <section>
       <h2>划词翻译</h2>
@@ -350,7 +352,7 @@
     </div><!-- /tab-selection -->
 
     <!-- ═══ 模型分页（主路径 DeepSeek，Gemini 保留备用） ═══ -->
-    <div id="tab-gemini" class="tab-panel" data-title="模型">
+    <div id="tab-gemini" class="tab-panel" role="tabpanel" aria-labelledby="tab-gemini-tab" data-title="模型" hidden>
 
     <section class="model-provider-block" data-provider="deepseek">
       <div class="model-provider-heading">
@@ -673,12 +675,12 @@
     </div><!-- /tab-gemini -->
 
     <!-- ═══ 术语表分页（v1.0.29 新增） ═══ -->
-    <div id="tab-glossary" class="tab-panel" data-title="术语表">
+    <div id="tab-glossary" class="tab-panel" role="tabpanel" aria-labelledby="tab-glossary-tab" data-title="术语表" hidden>
 
     <!-- 固定术语表 -->
     <section>
       <h2>固定术语表</h2>
-      <p class="muted">手动指定“原文 → 译文”对照。每次翻译时会注入模型的 system prompt，强制模型遵守你指定的译法。固定术语的优先级高于自动提取的术语。</p>
+      <p class="muted critical-help">手动指定“原文 → 译文”对照。每次翻译时会注入模型的 system prompt，强制模型遵守你指定的译法。固定术语的优先级高于自动提取的术语。</p>
 
       <h3 class="glossary-scope-title">全局（所有网站共用）</h3>
       <div class="glossary-table-wrapper">
@@ -727,7 +729,7 @@
     <!-- 术语表一致化（自动提取，从 Gemini Tab 搬来） -->
     <section class="form-grid three">
       <h2>自动术语提取</h2>
-      <p class="muted">长文翻译时，先调用主引擎提取全文专有名词建立对照表，确保分批翻译的名词译名一致。短文（1 批以内）自动跳过。默认不开启——开启后术语翻译会跳过 system prompt 的部分指示（例如“英文人名保留不翻”会失效）。</p>
+      <p class="muted critical-help">长文翻译时，先调用主引擎提取全文专有名词建立对照表，确保分批翻译的名词译名一致。短文（1 批以内）自动跳过。默认不开启——开启后会增加一次模型调用，并可能覆盖 Prompt 中“英文人名保留不翻”等规则。</p>
       <label class="switch">
         <input type="checkbox" id="glossaryEnabled">
         <span>启用自动术语提取</span>
@@ -757,9 +759,9 @@
     </div><!-- /tab-glossary -->
 
     <!-- ═══ 用量记录分页 ═══ -->
-    <div id="tab-usage" class="tab-panel" data-title="用量记录">
+    <div id="tab-usage" class="tab-panel" role="tabpanel" aria-labelledby="tab-usage-tab" data-title="用量记录" hidden>
 
-      <p class="muted">以下为 LHFY 根据模型计价设置估算的用量，仅供参考。实际账单金额请至对应模型平台查询。</p>
+      <p class="muted critical-help">以下为 LHFY 根据模型计价设置估算的用量，仅供参考。实际账单金额请至对应模型平台查询。</p>
 
       <!-- 日期范围与粒度选择 -->
       <div class="usage-controls">
@@ -836,7 +838,7 @@
     </div><!-- /tab-usage -->
 
     <!-- ═══ Debug 分頁 ═══ -->
-    <div id="tab-log" class="tab-panel" data-title="Debug">
+    <div id="tab-log" class="tab-panel" role="tabpanel" aria-labelledby="tab-log-tab" data-title="Debug" hidden>
 
       <!-- YouTube 字幕 Debug 设置（v1.2.49 从 YouTube 字幕分页移入） -->
       <section class="form-grid two">
@@ -923,7 +925,7 @@
     </div><!-- /tab-log -->
 
     <!-- ═══ YouTube 字幕分页（v1.2.11 新增） ═══ -->
-    <div id="tab-youtube" class="tab-panel" data-title="YouTube 字幕">
+    <div id="tab-youtube" class="tab-panel" role="tabpanel" aria-labelledby="tab-youtube-tab" data-title="YouTube 字幕" hidden>
 
     <!-- v1.4.0: 字幕翻译引擎选择 -->
     <section>
@@ -936,7 +938,7 @@
           <option value="gemini">Gemini（备用，需要 API Key）</option>
           <option value="google">Google Translate（免费，速度较快，不需 API Key）</option>
         </select>
-        <small class="muted">选择 Google Translate 时，下方模型、计价、Prompt 设置均不生效（Google MT 不支持自定义 Prompt）。</small>
+        <small class="muted critical-help">选择 Google Translate 时，下方模型、计价、Prompt 设置均不生效（Google MT 不支持自定义 Prompt）。</small>
       </label>
     </section>
 
@@ -945,7 +947,7 @@
       <label class="checkbox-label">
         <input type="checkbox" id="ytAutoTranslate">
         检测到 YouTube 视频时自动翻译字幕
-        <small class="muted">开启后进入 YouTube 视频页面时，会自动开始翻译字幕，不需手动在 Popup 开启开关。</small>
+        <small class="muted critical-help">开启后进入 YouTube 视频页面时，会自动开始翻译字幕，不需手动在 Popup 开启开关。</small>
       </label>
     </section>
 
@@ -1019,7 +1021,7 @@
 
   </div>
 
-  <script src="../lib/vendor/chart.min.js"></script>
-  <script type="module" src="options.js"></script>
+  <script src="../lib/vendor/chart.min.js?v=1.0.4"></script>
+  <script type="module" src="options.js?v=1.0.4"></script>
 </body>
 </html>

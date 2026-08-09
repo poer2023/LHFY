@@ -5,6 +5,7 @@
   "description": "LHFY Chrome Extension 的自动化测试 harness",
   "type": "module",
   "scripts": {
+    "preview:ui": "node scripts/preview-ui.mjs",
     "test": "playwright test",
     "test:regression": "playwright test test/regression/",
     "test:unit": "playwright test test/unit/",

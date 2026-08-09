@@ -50,7 +50,7 @@ describe('giffgaff login detection', () => {
     return env;
   }
 
-  test('form labels and contentinfo footer text are collected', () => {
+  test('form labels, accessibility labels and site-wide footer content are collected', () => {
     setupEnv();
 
     const stats = {};
@@ -69,6 +69,12 @@ describe('giffgaff login detection', () => {
     expect(units.find(unit => unit.kind === 'element' && unit.el.id === 'legal-heading')).toBeDefined();
     expect(units.find(unit => unit.kind === 'element' && unit.el.id === 'legal-copy')).toBeDefined();
     expect(units.find(unit => unit.kind === 'element' && unit.el.id === 'sim-deals')).toBeDefined();
+    expect(units.filter(unit => env.window.__SK.getUnitText(unit) === 'Our best SIM only deals')).toHaveLength(1);
+    expect(units.find(unit =>
+      unit.kind === 'attribute' &&
+      unit.el.id === 'show-password' &&
+      unit.attribute === 'aria-label'
+    )).toBeDefined();
 
     expect(stats.formLabel || 0).toBeGreaterThanOrEqual(2);
   });

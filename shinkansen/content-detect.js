@@ -77,39 +77,44 @@
     return cjkCount > 0 && simpCount / cjkCount >= 0.05;
   };
 
+  const LETTER_RE = /\p{L}/u;
+  const HAN_RE = /\p{Script=Han}/u;
+
+  /**
+   * Text-level candidate predicate shared by element, fragment and attribute
+   * detection. Mixed Simplified Chinese + foreign text remains eligible: the
+   * Chinese portion being dominant must not hide an untranslated product name,
+   * CTA, status or accessibility label.
+   */
+  SK.isCandidateTextValue = function isCandidateTextValue(text) {
+    const value = String(text || '').trim();
+    if (value.length < 2) return false;
+
+    let hasLetter = false;
+    let hasNonHanLetter = false;
+    for (const ch of value) {
+      if (!LETTER_RE.test(ch)) continue;
+      hasLetter = true;
+      if (!HAN_RE.test(ch)) hasNonHanLetter = true;
+    }
+    if (!hasLetter) return false;
+    if (hasNonHanLetter) return true;
+    return !SK.isSimplifiedChinese(value);
+  };
+
   function isCandidateText(el) {
-    const text = el.innerText?.trim();
-    if (!text || text.length < 2) return false;
-    if (SK.isSimplifiedChinese(text)) return false;
-    if (!/[\p{L}]/u.test(text)) return false;
-    return true;
+    return SK.isCandidateTextValue(el?.innerText || el?.textContent || '');
   }
 
   // ─── 容器排除 ─────────────────────────────────────────
-
-  function isContentFooter(el) {
-    if (!el || el.tagName !== 'FOOTER') return false;
-    if (el.querySelector('.wp-block-query, .wp-block-post-title, .wp-block-post')) return true;
-    let cur = el.parentElement;
-    while (cur && cur !== document.body) {
-      if (cur.tagName === 'ARTICLE' || cur.tagName === 'MAIN') return true;
-      cur = cur.parentElement;
-    }
-    return false;
-  }
 
   function isInsideExcludedContainer(el) {
     let cur = el;
     while (cur && cur !== document.body) {
       const tag = cur.tagName;
-      if (tag === 'FOOTER' && isContentFooter(cur)) {
-        cur = cur.parentElement;
-        continue;
-      }
       if (tag && SK.SEMANTIC_CONTAINER_EXCLUDE_TAGS.has(tag)) return true;
       const role = cur.getAttribute && cur.getAttribute('role');
       if (role && SK.EXCLUDE_ROLES.has(role)) return true;
-      if (tag === 'HEADER' && role === 'banner') return true;
       if (cur.getAttribute && cur.getAttribute('contenteditable') === 'true') return true;
       if (role === 'textbox') return true;
       cur = cur.parentElement;
@@ -124,24 +129,58 @@
     return true;
   }
 
-  function isNavigationUi(el) {
-    return !!el.closest?.('nav, header, [role="navigation"], [aria-haspopup="menu"], [data-slot="dropdown-menu-trigger"]');
+  const BREADCRUMB_UI_SELECTOR = [
+    '[aria-label*="breadcrumb" i]',
+    '[id*="breadcrumb" i]',
+    '[class*="breadcrumb" i]',
+    '[data-testid*="breadcrumb" i]',
+    '[data-slot*="breadcrumb" i]',
+  ].join(',');
+
+  // Navigation context still receives a dedicated translation hint, but short
+  // ordinary links are no longer dropped solely because they are under the old
+  // article-length threshold. Modern component galleries and dashboards often
+  // render section labels as small standalone anchors outside <nav>.
+  const PRIMARY_NAV_UI_SELECTOR = [
+    'header',
+    '[role="banner"]',
+    '#main-nav',
+    '#primary-nav',
+    '#site-nav',
+    '#global-nav',
+    '#top-nav',
+    '[id$="-main-nav"]',
+    '[id$="-primary-nav"]',
+    '[id$="-site-nav"]',
+    '[id$="-global-nav"]',
+    '[id$="-top-nav"]',
+    '[id$="-sub-nav"]',
+    '[class~="main-nav"]',
+    '[class~="primary-nav"]',
+    '[class~="site-nav"]',
+    '[class~="global-nav"]',
+    '[class~="top-nav"]',
+    '[class~="sub-nav"]',
+    'nav[aria-label*="main" i]',
+    'nav[aria-label*="primary" i]',
+    'nav[aria-label*="site" i]',
+    'nav[aria-label*="global" i]',
+    '[role="navigation"][aria-label*="main" i]',
+    '[role="navigation"][aria-label*="primary" i]',
+    '[role="navigation"][aria-label*="site" i]',
+    '[role="navigation"][aria-label*="global" i]',
+    '[data-slot="navigation-menu"]',
+  ].join(',');
+
+  function isPrimaryNavigationUi(el) {
+    if (!el?.closest) return false;
+    if (el.closest(BREADCRUMB_UI_SELECTOR)) return false;
+    return !!el.closest(PRIMARY_NAV_UI_SELECTOR);
   }
 
-  function isInsideSkippedInteractiveWidget(el) {
-    let cur = el.parentElement;
-    while (cur && cur !== document.body) {
-      if (
-        SK.BLOCK_TAGS_SET.has(cur.tagName) &&
-        !SK.WIDGET_CHECK_EXEMPT_TAGS.has(cur.tagName) &&
-        isInteractiveWidgetContainer(cur) &&
-        !isNavigationUi(cur)
-      ) {
-        return true;
-      }
-      cur = cur.parentElement;
-    }
-    return false;
+  function isNavigationUi(el) {
+    return !!el.closest?.(BREADCRUMB_UI_SELECTOR) || isPrimaryNavigationUi(el) ||
+      !!el.closest?.('nav, [role="navigation"], [aria-haspopup="menu"], [data-slot="dropdown-menu-trigger"]');
   }
 
   function hasSubstantiveElementChild(el) {
@@ -163,9 +202,7 @@
     for (const child of button.childNodes) {
       if (child.nodeType !== Node.TEXT_NODE) continue;
       const text = (child.nodeValue || '').trim();
-      if (text.length < 2) continue;
-      if (SK.isSimplifiedChinese(text)) continue;
-      if (!/[\p{L}]/u.test(text)) continue;
+      if (!SK.isCandidateTextValue(text)) continue;
       return child;
     }
     return null;
@@ -175,16 +212,58 @@
     for (const child of el.childNodes) {
       if (child.nodeType !== Node.TEXT_NODE) continue;
       const text = (child.nodeValue || '').trim();
-      if (text.length < 2) continue;
-      if (SK.isSimplifiedChinese(text)) continue;
-      if (!/[\p{L}]/u.test(text)) continue;
+      if (!SK.isCandidateTextValue(text)) continue;
       return child;
     }
     return null;
   }
 
+  function isActionLikeLink(anchor) {
+    if (anchor.getAttribute('role') === 'button') return true;
+    const style = anchor.ownerDocument?.defaultView?.getComputedStyle?.(anchor);
+    const display = style?.display || '';
+    if (display === 'flex' || display === 'inline-flex') return true;
+    const rect = anchor.getBoundingClientRect?.();
+    return !!rect && rect.height >= 32 && rect.width >= 48;
+  }
+
   function labelContainsControl(label) {
     return !!label.querySelector('input, textarea, select, button, [role="button"], [role="textbox"]');
+  }
+
+  const SAFE_UI_LEAF_CONTEXT_SELECTOR = [
+    'footer',
+    '[role="contentinfo"]',
+    'header',
+    '[role="banner"]',
+    '[role="search"]',
+    '[role="grid"]',
+    'nav',
+    '[role="navigation"]',
+    'button',
+    '[role="button"]',
+  ].join(',');
+
+  function isInsideInteractiveWidget(el) {
+    let cur = el?.parentElement;
+    while (cur && cur !== document.body) {
+      if (isInteractiveWidgetContainer(cur)) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function isSafeUiLeaf(el) {
+    return !!el?.closest?.(SAFE_UI_LEAF_CONTEXT_SELECTOR) || isInsideInteractiveWidget(el);
+  }
+
+  function isUiContainerDirectTextHost(el) {
+    if (!el) return false;
+    if (SK.CONTAINER_TAGS.has(el.tagName)) return true;
+    if (el.tagName === 'HEADER' || el.tagName === 'NAV') return true;
+    const role = el.getAttribute?.('role');
+    return role === 'banner' || role === 'search' || role === 'navigation' ||
+      role === 'contentinfo' || role === 'grid';
   }
 
   // v1.4.9 Case B helpers
@@ -215,16 +294,23 @@
       if (!runStart) return;
       let text = '';
       let n = runStart;
+      let allNodesAreTranslated = true;
       while (n) {
         text += n.textContent || '';
+        if (!SK.isCurrentTranslatedFragmentNode?.(n)) allNodesAreTranslated = false;
         if (n === runEnd) break;
         n = n.nextSibling;
       }
       const trimmed = text.trim();
+      if (allNodesAreTranslated) {
+        runStart = null;
+        runEnd = null;
+        return;
+      }
       // v1.2.0: 已翻譯成中文的 fragment 不再重複收集
       // （fragment 注入後父元素不帶 data-shinkansen-translated，
       //   若不在此過濾，SPA observer rescan 會無限迴圈）
-      if (trimmed.length >= 2 && SK.isSimplifiedChinese(trimmed)) {
+      if (trimmed.length >= 2 && !SK.isCandidateTextValue(trimmed)) {
         runStart = null;
         runEnd = null;
         return;
@@ -253,17 +339,101 @@
     return fragments;
   }
 
+  // ─── Translation roots (document + recursively open shadow DOM) ─────
+
+  const EXTENSION_SHADOW_HOST_IDS = new Set([
+    'shinkansen-toast-host',
+    'lhfy-selection-translate-host',
+  ]);
+
+  function isExtensionOwnedShadowHost(host) {
+    if (!host || host.nodeType !== Node.ELEMENT_NODE) return false;
+    return EXTENSION_SHADOW_HOST_IDS.has(host.id) ||
+      host.hasAttribute('data-shinkansen-extension-root');
+  }
+
+  function collectOpenShadowRoots(container, roots) {
+    if (!container?.querySelectorAll) return;
+    for (const host of Array.from(container.querySelectorAll('*'))) {
+      const shadow = host.shadowRoot;
+      if (!shadow || shadow.mode !== 'open' || isExtensionOwnedShadowHost(host)) continue;
+      roots.push(shadow);
+      collectOpenShadowRoots(shadow, roots);
+    }
+  }
+
+  /**
+   * Return the independently queryable roots that make up a page's visible
+   * translation surface. An optional document is accepted for same-origin
+   * frame auditing; ordinary translation calls use the current document.
+   */
+  SK.collectTranslationRoots = function collectTranslationRoots(rootDocument = document) {
+    const roots = [];
+    const body = rootDocument?.body;
+    if (!body) return roots;
+    roots.push(body);
+    collectOpenShadowRoots(body, roots);
+    return roots;
+  };
+
+  function scopedQueryAll(root, selector) {
+    if (!root?.querySelectorAll) return [];
+    const matches = Array.from(root.querySelectorAll(selector));
+    if (root.nodeType === Node.ELEMENT_NODE && root.matches?.(selector)) {
+      matches.unshift(root);
+    }
+    return matches;
+  }
+
   // ─── collectParagraphs ────────────────────────────────
 
   SK.collectParagraphs = function collectParagraphs(root, stats) {
-    root = root || document.body;
     stats = stats || null;
+
+    // Explicit roots are strict: no selector may escape to document. The
+    // default call scans light DOM and each recursively discovered open shadow
+    // root independently because selectors/tree walkers do not cross roots.
+    if (!root) {
+      const results = [];
+      for (const translationRoot of SK.collectTranslationRoots()) {
+        results.push(...SK.collectParagraphs(translationRoot, stats));
+      }
+      return results;
+    }
+    if (root.nodeType === Node.DOCUMENT_NODE) root = root.body;
+    if (!root) return [];
 
     const results = [];
     const seen = new Set();
     const fragmentExtracted = new Set();
+    const hasRepresentedAncestor = (el) => {
+      let cur = el?.parentElement;
+      while (cur && cur !== document.body) {
+        if (seen.has(cur)) return true;
+        if (fragmentExtracted.has(cur)) {
+          // Some fragment paths cover an inline descendant, while the short
+          // landmark/widget path covers only a container's direct Text node.
+          // Treat the descendant as represented only when it is actually
+          // inside one of that ancestor's recorded fragment ranges.
+          for (const unit of results) {
+            if (unit.kind !== 'fragment' || unit.el !== cur) continue;
+            let node = unit.startNode;
+            while (node) {
+              if (node === el || (node.nodeType === Node.ELEMENT_NODE && node.contains(el))) {
+                return true;
+              }
+              if (node === unit.endNode) break;
+              node = node.nextSibling;
+            }
+          }
+        }
+        cur = cur.parentElement;
+      }
+      return false;
+    };
 
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
+    const rootDocument = root.ownerDocument || document;
+    const walker = rootDocument.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
       acceptNode(el) {
         if (SK.HARD_EXCLUDE_TAGS.has(el.tagName)) {
           if (stats) stats.hardExcludeTag = (stats.hardExcludeTag || 0) + 1;
@@ -336,6 +506,30 @@
                 seen.add(f.startNode);
                 if (stats) stats.inlineMixedFragment = (stats.inlineMixedFragment || 0) + 1;
               }
+            } else if (
+              // Landmark/widget containers can expose short direct labels
+              // without a paragraph wrapper. Preserve controls and collect
+              // only direct text nodes instead of dropping that visible text.
+              !seen.has(el) &&
+              hasDirectText &&
+              isSafeUiLeaf(el) &&
+              isUiContainerDirectTextHost(el) &&
+              isCandidateText(el)
+            ) {
+              fragmentExtracted.add(el);
+              for (const child of Array.from(el.childNodes)) {
+                if (child.nodeType !== Node.TEXT_NODE) continue;
+                if (!SK.isCandidateTextValue(child.nodeValue || '')) continue;
+                const fragment = {
+                  kind: 'fragment',
+                  el,
+                  startNode: child,
+                  endNode: child,
+                };
+                results.push(fragment);
+                seen.add(child);
+                if (stats) stats.uiContainerFragment = (stats.uiContainerFragment || 0) + 1;
+              }
             }
           }
           return NodeFilter.FILTER_SKIP;
@@ -346,7 +540,9 @@
         }
         if (!SK.WIDGET_CHECK_EXEMPT_TAGS.has(el.tagName) && isInteractiveWidgetContainer(el)) {
           if (stats) stats.interactiveWidget = (stats.interactiveWidget || 0) + 1;
-          return NodeFilter.FILTER_REJECT;
+          // Do not translate the widget container as a clean-slate element,
+          // but keep descending so safe labels and buttons remain reachable.
+          return NodeFilter.FILTER_SKIP;
         }
         if (!SK.isVisible(el)) {
           if (stats) stats.invisible = (stats.invisible || 0) + 1;
@@ -366,6 +562,13 @@
           if (stats) stats.mediaCardSkip = (stats.mediaCardSkip || 0) + 1;
           return NodeFilter.FILTER_SKIP;
         }
+        // A grid cell with structured descendants is a container, not one
+        // replaceable sentence. Traverse it and collect its individual leaves;
+        // a plain text-only TD remains a safe leaf itself.
+        if (el.tagName === 'TD' && el.children.length > 0 && el.closest?.('[role="grid"]')) {
+          if (stats) stats.gridCellContainer = (stats.gridCellContainer || 0) + 1;
+          return NodeFilter.FILTER_SKIP;
+        }
         if (SK.containsBlockDescendant(el)) {
           if (stats) stats.hasBlockDescendant = (stats.hasBlockDescendant || 0) + 1;
           if (!fragmentExtracted.has(el)) {
@@ -382,6 +585,18 @@
         if (!isCandidateText(el)) {
           if (stats) stats.notCandidateText = (stats.notCandidateText || 0) + 1;
           return NodeFilter.FILTER_REJECT;
+        }
+        // Footer navigation is collected at the anchor leaf below. Accepting a
+        // link-only LI here as well would create duplicate units; the LI would
+        // replace its anchor first and make the anchor unit stale in the same
+        // batch. Descend instead, preserving containers and one unit per label.
+        if (
+          directTextLength(el) === 0 &&
+          el.querySelector('a') &&
+          el.closest?.('footer, [role="contentinfo"]')
+        ) {
+          if (stats) stats.footerLinkContainer = (stats.footerLinkContainer || 0) + 1;
+          return NodeFilter.FILTER_SKIP;
         }
         // v1.4.17: Block element 有 CONTAINER_TAGS 直屬子容器，且容器內有直屬 <A> 連結時，
         // 改為只捕捉 <A> 連結本身（而非整個 block）。
@@ -427,7 +642,7 @@
     }
 
     // 補抓 selector 指定的特殊元素
-    document.querySelectorAll(SK.INCLUDE_BY_SELECTOR).forEach(el => {
+    scopedQueryAll(root, SK.INCLUDE_BY_SELECTOR).forEach(el => {
       if (seen.has(el)) return;
       if (el.hasAttribute('data-shinkansen-translated')) return;
       if (isInsideExcludedContainer(el)) return;
@@ -438,30 +653,71 @@
       results.push({ kind: 'element', el });
     });
 
-    // v0.42: leaf content anchor 補抓
-    document.querySelectorAll('a').forEach(a => {
+    // Standalone leaf anchors: collect every visible candidate regardless of
+    // length. Skip only when an ancestor translation unit already represents
+    // the same text, which avoids duplicate injection without creating a broad
+    // "short UI labels do not count" blind spot.
+    scopedQueryAll(root, 'a').forEach(a => {
       if (seen.has(a)) return;
       if (a.hasAttribute('data-shinkansen-translated')) return;
-      let cur = a.parentElement;
-      let hasBlockAncestor = false;
-      while (cur && cur !== document.body) {
-        if (SK.BLOCK_TAGS_SET.has(cur.tagName)) { hasBlockAncestor = true; break; }
-        cur = cur.parentElement;
-      }
-      if (hasBlockAncestor) return;
+      if (hasRepresentedAncestor(a)) return;
       if (SK.containsBlockDescendant(a)) return;
       if (isInsideExcludedContainer(a)) return;
       if (isInteractiveWidgetContainer(a)) return;
       if (!SK.isVisible(a)) return;
       if (!isCandidateText(a)) return;
-      const txt = (a.innerText || '').trim();
-      if (txt.length < 20) return;
+      const navigationLink = isNavigationUi(a);
       if (stats) stats.leafContentAnchor = (stats.leafContentAnchor || 0) + 1;
-      results.push({ kind: 'element', el: a });
+      results.push({
+        kind: 'element',
+        el: a,
+        ...(navigationLink ? { translationContext: 'navigation-label' } : {}),
+      });
       seen.add(a);
     });
 
-    document.querySelectorAll('footer a, [role="contentinfo"] a').forEach(a => {
+    // Rich CTA/navigation links keep a separate safe-leaf path so cards with
+    // media or nested structure are never replaced as a clean-slate anchor.
+    scopedQueryAll(root, 'a').forEach(a => {
+      if (seen.has(a)) return;
+      if (a.hasAttribute('data-shinkansen-translated')) return;
+      if (hasRepresentedAncestor(a)) return;
+      if (isInsideExcludedContainer(a) && !isNavigationUi(a)) return;
+      if (!SK.isVisible(a)) return;
+
+      if (SK.containsBlockDescendant(a)) {
+        // Rich cards often keep their action labels in leaf spans. Translate
+        // those labels independently so images and card structure stay intact.
+        for (const label of Array.from(a.querySelectorAll('span'))) {
+          if (seen.has(label)) continue;
+          if (hasSubstantiveElementChild(label)) continue;
+          if (!SK.isVisible(label) || !isCandidateText(label)) continue;
+          const text = (label.innerText || '').trim();
+          if (text.length > 40) continue;
+          results.push({ kind: 'element', el: label });
+          seen.add(label);
+          if (stats) stats.anchorLeafLabel = (stats.anchorLeafLabel || 0) + 1;
+        }
+        return;
+      }
+
+      const text = (a.innerText || '').trim();
+      if (text.length < 2 || text.length >= 20) return;
+      const navigationLink = isNavigationUi(a);
+      if (!isCandidateText(a) || (!navigationLink && !isActionLikeLink(a))) return;
+      results.push({
+        kind: 'element',
+        el: a,
+        ...(navigationLink ? { translationContext: 'navigation-label' } : {}),
+      });
+      seen.add(a);
+      if (stats) {
+        const statKey = navigationLink ? 'shortNavigationLink' : 'shortActionLink';
+        stats[statKey] = (stats[statKey] || 0) + 1;
+      }
+    });
+
+    scopedQueryAll(root, 'footer a, [role="contentinfo"] a').forEach(a => {
       if (seen.has(a)) return;
       if (a.hasAttribute('data-shinkansen-translated')) return;
       if (SK.containsBlockDescendant(a)) return;
@@ -476,11 +732,10 @@
     // v1.4.22: text-bearing buttons must be translatable too.
     // Keep widget containers skipped, but capture the button label itself so
     // dropdown arrows/icons and click handlers remain intact.
-    document.querySelectorAll('button, [role="button"]').forEach(button => {
+    scopedQueryAll(root, 'button, [role="button"]').forEach(button => {
       if (seen.has(button)) return;
       if (button.hasAttribute('data-shinkansen-translated')) return;
       if (isInsideExcludedContainer(button) && !isNavigationUi(button)) return;
-      if (isInsideSkippedInteractiveWidget(button)) return;
       if (!SK.isVisible(button)) return;
       if (!isCandidateText(button)) return;
 
@@ -506,7 +761,7 @@
 
     // Form labels are often outside normal paragraph tags, or wrap an input.
     // Capture only the visible label text so translating it cannot remove form controls.
-    document.querySelectorAll('label, legend').forEach(label => {
+    scopedQueryAll(root, 'label, legend').forEach(label => {
       if (seen.has(label)) return;
       if (label.hasAttribute('data-shinkansen-translated')) return;
       if (isInsideExcludedContainer(label)) return;
@@ -532,31 +787,30 @@
       if (stats) stats.formLabel = (stats.formLabel || 0) + 1;
     });
 
-    // v1.0.8: leaf content element 補抓（CSS-in-JS 框架）
-    document.querySelectorAll('div, span').forEach(d => {
+    // Leaf text rendered by CSS-in-JS/component frameworks. Length is not a
+    // safety boundary: popovers, status labels and section headings are often
+    // only a few characters. Ancestor representation is the actual duplicate
+    // guard, so short leaves can be translated without replacing containers.
+    scopedQueryAll(root, 'div, span').forEach(d => {
       if (seen.has(d)) return;
+      // Case A/C 已把這個容器表示成 fragment 單元時，不能再把整個容器
+      // 補抓成 element。否則同一節點會被注入兩次，第二次因原文已變成
+      // 譯文而被判定為 stale-unit，造成「1 段失敗」的假警報。
+      if (fragmentExtracted.has(d)) return;
       if (d.hasAttribute('data-shinkansen-translated')) return;
       if (d.children.length > 0) return;
-      let cur = d.parentElement;
-      let hasBlockAncestor = false;
-      while (cur && cur !== document.body) {
-        if (SK.BLOCK_TAGS_SET.has(cur.tagName)) { hasBlockAncestor = true; break; }
-        cur = cur.parentElement;
-      }
-      if (hasBlockAncestor) return;
+      if (hasRepresentedAncestor(d)) return;
       if (isInsideExcludedContainer(d)) return;
       if (isInteractiveWidgetContainer(d)) return;
       if (!SK.isVisible(d)) return;
       if (!isCandidateText(d)) return;
-      const txt = (d.innerText || '').trim();
-      if (txt.length < 20) return;
       if (stats) stats.leafContentDiv = (stats.leafContentDiv || 0) + 1;
       results.push({ kind: 'element', el: d });
       seen.add(d);
     });
 
     // v1.0.22: grid cell leaf text 補抓
-    document.querySelectorAll('table[role="grid"] td').forEach(td => {
+    scopedQueryAll(root, 'table[role="grid"] td').forEach(td => {
       const tdText = (td.innerText || '').trim();
       if (tdText.length < 20) return;
       if (td.hasAttribute('data-shinkansen-translated')) return;
@@ -581,7 +835,83 @@
       });
     });
 
+    // Visible text also lives outside text nodes. Represent these values as
+    // explicit attribute units so injection never replaces a control, image or
+    // option node. aria-labelledby is intentionally omitted because it is an
+    // ID reference, not user-facing text.
+    const displayAttributes = ['placeholder', 'title', 'aria-label', 'aria-description', 'alt'];
+    const attributeSelector = displayAttributes.map(name => `[${name}]`).join(',');
+    const seenAttributes = new Map();
+    const addAttributeUnit = (el, attribute, statKey = 'attributeUnit') => {
+      if (!el || isExtensionOwnedShadowHost(el)) return;
+      // The control itself may legitimately be role=textbox; only an excluded
+      // ancestor disqualifies its safe display attributes.
+      if (el.parentElement && isInsideExcludedContainer(el.parentElement)) return;
+      if (attribute !== 'textContent' && !SK.isVisible(el)) return;
+      if (attribute === 'textContent') {
+        const select = el.closest?.('select');
+        if (select && !SK.isVisible(select)) return;
+      }
+
+      const byElement = seenAttributes.get(el) || new Set();
+      if (byElement.has(attribute)) return;
+
+      const unit = { kind: 'attribute', el, attribute };
+      const value = SK.getUnitText(unit);
+      if (!SK.isCandidateTextValue(value)) return;
+
+      const savedTranslated = SK.STATE.translatedAttributes.get(el)?.get(attribute);
+      if (savedTranslated !== undefined && savedTranslated === value) return;
+
+      byElement.add(attribute);
+      seenAttributes.set(el, byElement);
+      if (isNavigationUi(el)) unit.translationContext = 'navigation-label';
+      results.push(unit);
+      if (stats) stats[statKey] = (stats[statKey] || 0) + 1;
+    };
+
+    scopedQueryAll(root, attributeSelector).forEach(el => {
+      for (const attribute of displayAttributes) {
+        if (el.hasAttribute(attribute)) addAttributeUnit(el, attribute);
+      }
+    });
+
+    // Only button-like input values are labels. Text/search/email/password and
+    // every other editable value are user data and must never become units.
+    scopedQueryAll(root, 'input').forEach(input => {
+      const type = String(input.type || '').toLowerCase();
+      if (type === 'button' || type === 'submit' || type === 'reset') {
+        addAttributeUnit(input, 'value', 'inputValueUnit');
+      }
+    });
+
+    scopedQueryAll(root, 'option').forEach(option => {
+      addAttributeUnit(option, 'textContent', 'optionTextUnit');
+    });
+
     return results;
+  };
+
+  /** Lightweight per-frame audit. Background aggregates all injected frames. */
+  SK.auditTranslationCoverage = function auditTranslationCoverage() {
+    let residualEligible = 0;
+    let shadowRootCount = 0;
+    let frameCount = 0;
+    let inaccessibleFrameCount = 0;
+    const roots = SK.collectTranslationRoots(document);
+    shadowRootCount = Math.max(0, roots.length - 1);
+    for (const translationRoot of roots) {
+      residualEligible += SK.collectParagraphs(translationRoot).length;
+      for (const frame of scopedQueryAll(translationRoot, 'iframe, frame')) {
+        frameCount++;
+        try {
+          if (!frame.contentDocument?.body) inaccessibleFrameCount++;
+        } catch {
+          inaccessibleFrameCount++;
+        }
+      }
+    }
+    return { residualEligible, shadowRootCount, frameCount, inaccessibleFrameCount };
   };
 
   // ─── 術語表輸入萃取 ──────────────────────────────────
@@ -592,23 +922,22 @@
     if (title) parts.push(title);
 
     for (const unit of units) {
-      const el = unit.kind === 'fragment' ? unit.parent : unit.el;
+      const el = unit.el;
       if (!el) continue;
       const tag = el.tagName;
+      const unitText = SK.getUnitText(unit);
 
       if (/^H[1-6]$/.test(tag)) {
-        const txt = el.innerText?.trim();
-        if (txt) parts.push(txt);
+        if (unitText) parts.push(unitText);
         continue;
       }
 
       if (tag === 'FIGCAPTION' || tag === 'CAPTION') {
-        const txt = el.innerText?.trim();
-        if (txt) parts.push(txt);
+        if (unitText) parts.push(unitText);
         continue;
       }
 
-      const fullText = el.innerText?.trim();
+      const fullText = unitText;
       if (!fullText) continue;
       const sentenceMatch = fullText.match(/^[^.!?。！？]*[.!?。！？]/);
       const firstSentence = sentenceMatch ? sentenceMatch[0] : fullText.slice(0, 200);

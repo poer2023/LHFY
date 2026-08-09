@@ -26,7 +26,7 @@ globalThis.fetch = async (_url, options) => {
     ok: true,
     status: 200,
     json: async () => ({
-      candidates: [{ content: { parts: [{ text: '翻譯結果' }] } }],
+      candidates: [{ content: { parts: [{ text: '翻譯結果' }] }, finishReason: 'STOP' }],
       usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 50 },
     }),
   };

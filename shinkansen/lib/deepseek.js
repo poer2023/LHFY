@@ -3,12 +3,12 @@
 
 import { debugLog } from './logger.js';
 import { DELIMITER, packChunks, buildEffectiveSystemInstruction } from './gemini.js';
+import { parseSequencedTranslation } from './segment-protocol.js';
 
 export const DEFAULT_DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
 export const DEFAULT_SENSENOVA_BASE_URL = 'https://token.sensenova.cn/v1';
 const MAX_BACKOFF_MS = 8000;
 const DEFAULT_FETCH_TIMEOUT_MS = 85_000;
-const SEQ_MARKER_RE = /^«\d+»\s*/;
 
 function providerFromSettings(settings) {
   return settings?.primaryEngine === 'sensenova' ? 'sensenova' : 'deepseek';
@@ -371,12 +371,33 @@ async function translateChunk(texts, settings, glossary, fixedGlossary) {
     throw new Error(msg);
   }
 
-  const message = json?.choices?.[0]?.message;
-  const text = message?.content || '';
-  const finishReason = json?.choices?.[0]?.finish_reason || 'unknown';
+  const choice = json?.choices?.[0];
+  const message = choice?.message;
+  const text = typeof message?.content === 'string' ? message.content : '';
+  const finishReason = choice?.finish_reason || 'unknown';
+  if (!choice) {
+    await debugLog('error', 'api', `${provider} missing choice`, { elapsed: ms });
+    throw new Error(`${providerLabel(provider)} 返回的 choices 为空，无法确认翻译是否完整。`);
+  }
+
+  // OpenAI-compatible providers use "stop" for a complete response. "length"
+  // and every other finish reason are rejected even when partial text exists.
+  if (finishReason !== 'stop') {
+    await debugLog('error', 'api', `${provider} incomplete response rejected`, {
+      elapsed: ms, finishReason, textLength: text.length,
+    });
+    const reasonMessages = {
+      length: `${providerLabel(provider)} 输出达到 max_tokens 上限并被截断，已拒绝使用不完整译文。请提高上限或减小批次。`,
+      content_filter: `${providerLabel(provider)} 的内容过滤器中止了输出，已拒绝使用不完整译文。`,
+      tool_calls: `${providerLabel(provider)} 返回了 tool_calls 而非完整译文，已拒绝使用该响应。`,
+    };
+    throw new Error(reasonMessages[finishReason]
+      || `${providerLabel(provider)} 未正常完成输出（finish_reason: ${finishReason}），已拒绝使用可能不完整的译文。`);
+  }
+
   if (!text) {
-    await debugLog('error', 'api', `${provider} empty response`, { elapsed: ms, finishReason, choice: json?.choices?.[0] });
-    throw new Error(`${providerLabel(provider)} 返回空内容（finish_reason: ${finishReason}）。`);
+    await debugLog('error', 'api', `${provider} empty response`, { elapsed: ms, finishReason, choice });
+    throw new Error(`${providerLabel(provider)} 正常结束但返回空内容，已拒绝使用该译文。`);
   }
 
   const chunkUsage = usageFromResponse(json);
@@ -389,15 +410,16 @@ async function translateChunk(texts, settings, glossary, fixedGlossary) {
     finishReason,
   });
 
-  const parts = text.split(DELIMITER).map(s => s.trim().replace(SEQ_MARKER_RE, ''));
-  if (parts.length !== texts.length) {
-    await debugLog('warn', 'api', `${provider} segment count mismatch — fallback to per-segment`, {
+  const parsed = parseSequencedTranslation(text, texts.length, DELIMITER);
+  if (!parsed.ok) {
+    await debugLog('warn', 'api', `${provider} segment protocol invalid — fallback to per-segment`, {
       expected: texts.length,
-      got: parts.length,
+      reason: parsed.reason,
+      details: parsed,
       elapsed: ms,
     });
     if (texts.length === 1) {
-      return { parts: [text.trim()], usage: chunkUsage, hadMismatch: false };
+      throw new Error(`${providerLabel(provider)} 单段响应无效（${parsed.reason}）。`);
     }
     const aligned = [];
     const aggUsage = { ...chunkUsage };
@@ -419,5 +441,12 @@ async function translateChunk(texts, settings, glossary, fixedGlossary) {
     return { parts: aligned, usage: aggUsage, hadMismatch: true };
   }
 
-  return { parts, usage: chunkUsage, hadMismatch: false };
+  if (parsed.reordered || parsed.recoveredDelimiter) {
+    await debugLog('info', 'api', `${provider} segment protocol recovered`, {
+      reordered: parsed.reordered,
+      recoveredDelimiter: parsed.recoveredDelimiter,
+      segments: texts.length,
+    });
+  }
+  return { parts: parsed.parts, usage: chunkUsage, hadMismatch: false };
 }

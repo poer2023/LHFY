@@ -46,6 +46,12 @@ describe('SPA 導航：手動翻譯一次性，白名單才自動續翻', () => 
     });
 
     env.shinkansen.setTestState({ translated: true, stickyTranslate: false });
+    env.chrome.runtime.sendMessage.mockImplementation((message) => {
+      if (message?.type === 'GET_TAB_AUTO_TRANSLATE_STATE') {
+        return Promise.resolve({ ok: true, shouldTranslate: true });
+      }
+      return Promise.resolve({});
+    });
     env.chrome.storage.sync.get.mockImplementation((keys) => {
       if (keys === 'autoTranslate') return Promise.resolve({ autoTranslate: true });
       if (keys === 'domainRules') return Promise.resolve({ domainRules: { whitelist: ['medium.com'] } });

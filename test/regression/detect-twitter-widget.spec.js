@@ -1,16 +1,16 @@
-// Regression: twitter-interactive-widget-skip (對應 v0.39 互動 widget 容器跳過)
+// Regression: twitter-interactive-widget-safe-leaves
 //
 // Fixture: test/regression/fixtures/twitter-widget.html
 // 結構: <div>...內含 <button>Follow</button>...</div>,innerText 短於 300 字
 //
 // 結構通則 (不綁站名):block 內含 button 或 role="button" 且文字 < 300 字 →
-// 整塊判定為互動 widget 卡片,FILTER_REJECT 跳過,計入 skipStats.interactiveWidget。
+// 容器本身不整塊替換，但繼續下鑽收集安全文字葉與按鈕標籤。
 import { test, expect } from '../fixtures/extension.js';
 import { getShinkansenEvaluator } from './helpers/run-inject.js';
 
 const FIXTURE = 'twitter-widget';
 
-test('twitter-interactive-widget-skip: 含 button 的 block 容器必須整塊跳過', async ({
+test('twitter-interactive-widget: 容器不整塊替換但安全葉與按鈕必須被收集', async ({
   context,
   localServer,
 }) => {
@@ -31,13 +31,12 @@ test('twitter-interactive-widget-skip: 含 button 的 block 容器必須整塊�
     `interactiveWidget skip 應 >= 1,實際 ${skipStats.interactiveWidget || 0}\nskipStats: ${JSON.stringify(skipStats)}`,
   ).toBeGreaterThanOrEqual(1);
 
-  // 斷言 2: widget 內部任何元素都不出現在 units 裡
-  // (selectorPath 裡若含 #widget 就算被誤收)
+  // 斷言 2: widget 容器本身不被整塊替換，但安全葉與 CTA 被收集。
   const widgetUnits = units.filter((u) => /#widget/.test(u.selectorPath || ''));
-  expect(
-    widgetUnits.length,
-    `widget 內部不該出現在 units,實際: ${JSON.stringify(widgetUnits)}`,
-  ).toBe(0);
+  expect(widgetUnits.some((u) => u.tag === 'LI')).toBe(false);
+  expect(widgetUnits.some((u) => u.textPreview === 'Jane Doe')).toBe(true);
+  expect(widgetUnits.some((u) => u.textPreview === 'Software engineer.')).toBe(true);
+  expect(widgetUnits.some((u) => u.textPreview === 'Follow')).toBe(true);
 
   // 斷言 3: 同頁正常 article p 仍被收 (證明只跳 widget,不跳全頁)
   const controlUnit = units.find((u) => /#control/.test(u.selectorPath || ''));

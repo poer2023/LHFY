@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "LHFY",
-  "version": "1.0.1",
-  "description": "快速、流畅的网页翻译扩展，使用 DeepSeek 将外语网页翻译成简体中文。",
+  "version": "1.0.4",
+  "description": "快速、可信且节省 token 的网页与字幕翻译扩展。",
   "default_locale": "zh_CN",
   "icons": {
     "16": "icons/icon-16.png",
@@ -55,6 +55,9 @@
       "css": [
         "content.css"
       ],
+      "all_frames": true,
+      "match_about_blank": true,
+      "match_origin_as_fallback": true,
       "run_at": "document_idle"
     }
   ],

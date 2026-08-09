@@ -78,6 +78,91 @@ export async function getShinkansenEvaluator(page) {
 }
 
 /**
+ * 取得目前頁面所有 frame 裡的 LHFY isolated world evaluator。
+ *
+ * 一般的 page/frame.evaluate() 只會進入網頁 MAIN world，看不到 content
+ * script 的 window.__SK。iframe 覆蓋測試需要逐 frame 驗證 isolated world，
+ * 因此用 execution context 的 auxData.frameId 對回 Page frame tree。
+ */
+export async function getShinkansenFrameEvaluators(page, {
+  expectedCount = 1,
+  timeoutMs = 5000,
+} = {}) {
+  const cdp = await page.context().newCDPSession(page);
+  const contexts = [];
+
+  cdp.on('Runtime.executionContextCreated', (event) => {
+    contexts.push(event.context);
+  });
+  cdp.on('Runtime.executionContextDestroyed', (event) => {
+    const idx = contexts.findIndex((context) => context.id === event.executionContextId);
+    if (idx >= 0) contexts.splice(idx, 1);
+  });
+
+  await cdp.send('Runtime.enable');
+
+  const isLhfyContext = (context) =>
+    context?.auxData?.type === 'isolated' &&
+    /Shinkansen|LHFY/i.test(context.name || '');
+
+  const deadline = Date.now() + timeoutMs;
+  while (contexts.filter(isLhfyContext).length < expectedCount && Date.now() < deadline) {
+    await page.waitForTimeout(100);
+  }
+
+  const frameUrls = new Map();
+  const { frameTree } = await cdp.send('Page.getFrameTree');
+  const visitFrameTree = (tree) => {
+    frameUrls.set(tree.frame.id, tree.frame.url);
+    for (const child of tree.childFrames || []) visitFrameTree(child);
+  };
+  visitFrameTree(frameTree);
+
+  const lhfyContexts = contexts.filter(isLhfyContext);
+  if (lhfyContexts.length < expectedCount) {
+    const dump = contexts
+      .filter((context) => context?.auxData?.type === 'isolated')
+      .map((context) => ({
+        id: context.id,
+        name: context.name,
+        origin: context.origin,
+        frameId: context.auxData?.frameId,
+        frameUrl: frameUrls.get(context.auxData?.frameId) || null,
+      }));
+    throw new Error(
+      `LHFY isolated world 數量不足：預期至少 ${expectedCount}，實際 ${lhfyContexts.length}\n` +
+      `候選: ${JSON.stringify(dump, null, 2)}`,
+    );
+  }
+
+  return lhfyContexts.map((context) => {
+    async function evaluate(expression) {
+      const result = await cdp.send('Runtime.evaluate', {
+        contextId: context.id,
+        expression,
+        returnByValue: true,
+        awaitPromise: true,
+      });
+      if (result.exceptionDetails) {
+        throw new Error(
+          `Runtime.evaluate 失敗: ${result.exceptionDetails.text}\nexpression: ${expression}`,
+        );
+      }
+      return result.result.value;
+    }
+
+    return {
+      cdp,
+      contextId: context.id,
+      contextName: context.name,
+      frameId: context.auxData?.frameId || null,
+      frameUrl: frameUrls.get(context.auxData?.frameId) || null,
+      evaluate,
+    };
+  });
+}
+
+/**
  * 在 isolated world 對指定 selector 命中的 element 跑 testInject。
  * 為什麼把這個包起來:讓 spec 不用每次手寫長串的 expression 字串拼接,
  * 也讓「element 必須存在」這個前置斷言只寫一次。

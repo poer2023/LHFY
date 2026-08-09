@@ -117,6 +117,30 @@ test.describe('v0.84 candidates 結構異常防護', () => {
     expect(err.message).toContain('maxOutputTokens');
   });
 
+  test('finishReason=MAX_TOKENS + 部分文字 → 仍拒绝截断译文', async () => {
+    pushRawResponse(200, {
+      candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: '这是被截断的部分译文' }] } }],
+      usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 100 },
+    });
+
+    const err = await translateBatch(['A long source paragraph'], settings).catch(e => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toContain('截断');
+    expect(err.message).toContain('拒绝');
+  });
+
+  test('有文字但缺失 finishReason → 拒绝无法确认完整的译文', async () => {
+    pushRawResponse(200, {
+      candidates: [{ content: { parts: [{ text: '看似完整的译文' }] } }],
+      usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 50 },
+    });
+
+    const err = await translateBatch(['Hello'], settings).catch(e => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toContain('finishReason: unknown');
+    expect(err.message).toContain('拒绝');
+  });
+
   test('finishReason=RECITATION → recitation 錯誤訊息', async () => {
     pushRawResponse(200, {
       candidates: [{ finishReason: 'RECITATION', content: { parts: [{ text: '' }] } }],

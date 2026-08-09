@@ -14,15 +14,13 @@
       翻譯整個 <td> 會摧毀欄位結構。
 
       v1.0.22 的修法:
-      1. EXCLUDE_ROLES 加 'grid' → 整個 <td> 不被 walker 當成翻譯單位
-      2. 補抓 pass: 掃 table[role="grid"] td 下的純文字 leaf 元素
-         (children.length === 0 或含短文字子元素、自身文字 >= 15 字、通過 isCandidateText)
-         → 個別偵測主旨 span,保留欄位結構
+      1. 整個 <td> 不被當成翻譯單位，避免破坏列结构
+      2. 補抓 pass 掃 table[role="grid"] td 下的可見文字 leaf 元素
+         → 個別偵測寄件者、主旨、預覽與日期，保留欄位結構
 
     斷言:
       - 整個 <td> 不出現在 units 裡
-      - leaf <span> 文字 >= 15 字的被偵測到
-      - leaf <span> 文字 < 15 字的不被偵測
+      - 长短 leaf <span> 都被偵測到
       - 非 role="grid" 的正常表格 <td> 不受影響
       - 正常 article 段落仍被偵測
   -->
@@ -36,7 +34,7 @@
   <table role="grid">
     <tbody>
       <tr id="row-1">
-        <!-- 短文字 cell: 寄件者名稱,不應被偵測 -->
+        <!-- 短文字 cell: 寄件者名稱，也應被偵測 -->
         <td id="cell-sender">
           <div><span id="sender-name">John Smith</span></div>
         </td>
@@ -48,7 +46,7 @@
         <td id="cell-preview">
           <div><span id="preview-text">Here is a preview of the email content that should be long enough<span>-</span></span></div>
         </td>
-        <!-- 純短文字 cell: 日期,不應被偵測 -->
+        <!-- 純短文字 cell: 日期，也應被偵測 -->
         <td id="cell-date">
           <div><span id="date-text">Apr 10</span></div>
         </td>

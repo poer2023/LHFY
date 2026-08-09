@@ -1,21 +1,16 @@
 // Regression: SPA observer widget loop（v1.2.1）
 //
-// 驗證 content-spa.js 的 spaObserverSeenTexts Set 去重邏輯：
+// 驗證 content-spa.js 的 node-identity + source signature 去重邏輯：
 // 當頁面有一個 setInterval 每秒重設 widget DOM 時，SPA observer 的
-// spaObserverRescan() 不應無限觸發——文字相同的 unit 第二次進來時應該
-// 被 seenTexts 過濾掉，translateUnits 呼叫次數應 ≤ 2。
+// spaObserverRescan() 應翻譯每個新 DOM generation，但同一 generation 不重複請求。
 //
 // 觸發條件（結構通則）：
 //   - 頁面有正文 + 一個 setInterval 每秒重設 innerHTML 的 widget
 //   - widget 的文字節點不變（相同 textContent），只是 DOM 重建
 //   - MutationObserver 持續偵測到 childList 變動，觸發 debounce rescan
 //
-// 如果 spaObserverSeenTexts 失效，translateUnits 會在 4s 內被呼叫 4 次以上。
-// 正確行為：首次翻譯 + 最多 1 次 rescan（共 ≤ 2 次 translateUnits 呼叫）。
-//
-// SANITY CHECK 已完成（2026-04-16）：
-//   移除 seenTexts 過濾後，translateUnits 在 4.5s 內被呼叫 4 次（> 2），測試正確 fail。
-//   還原過濾後，呼叫次數回到 1，測試 pass。
+// 全局按文本去重会让第二代起重新出现的外文永远漏译；节点级去重则允许
+// 新节点再次翻译，同时用 pending/seen signature 阻止注入自身形成回环。
 //
 //   注意：測試在 evaluate 裡把 SPA_OBSERVER_DEBOUNCE_MS 縮短為 200ms，
 //   讓 debounce 在兩次 setInterval（1000ms）之間就觸發。若不縮短，
@@ -26,7 +21,7 @@ import { getShinkansenEvaluator } from './helpers/run-inject.js';
 
 const FIXTURE = 'spa-widget-loop';
 
-test('spa-observer-widget-loop: widget 週期性重設 DOM 不應讓 translateUnits 無限呼叫', async ({
+test('spa-observer-widget-loop: 每個新 DOM generation 被翻譯且單代不重複', async ({
   context,
   localServer,
 }) => {
@@ -42,17 +37,20 @@ test('spa-observer-widget-loop: widget 週期性重設 DOM 不應讓 translateUn
   // 縮短為 200ms 後，debounce 在兩次 setInterval 之間就能觸發（1000ms > 200ms）。
   await evaluate(`window.__SK.SPA_OBSERVER_DEBOUNCE_MS = 200`);
 
-  // ── 步驟 1: 在 isolated world 安裝 translateUnits spy
-  // 替換 SK.translateUnits，計算被呼叫次數，並回傳假成功結果讓流程正常走完
+  // ── 步驟 1: 在 isolated world 安裝 dynamic translation spy
   await evaluate(`
     (() => {
-      window.__translateUnitsCallCount = 0;
-      window.__SK.translateUnits = async function(units, opts) {
-        window.__translateUnitsCallCount++;
-        // 模擬翻譯：把 units 一一注入假譯文，讓 seenTexts 可以正確登記
+      window.__dynamicUnitsCallCount = 0;
+      window.__SK.translateDynamicUnits = async function(units, opts) {
+        window.__dynamicUnitsCallCount++;
         for (const unit of units) {
           try {
-            window.__shinkansen.testInject(unit.el || unit.startNode?.parentElement, '（已翻譯）');
+            window.__SK.injectTranslation(
+              unit,
+              '（已翻譯）',
+              [],
+              window.__SK.getUnitText(unit),
+            );
           } catch (_) {}
         }
         // 呼叫進度 callback 讓 toast 正常更新
@@ -76,15 +74,18 @@ test('spa-observer-widget-loop: widget 週期性重設 DOM 不應讓 translateUn
   // 若 seenTexts 失效，translateUnits 會被呼叫 4+ 次
   await page.waitForTimeout(4500);
 
-  // ── 斷言: translateUnits 呼叫次數應 ≤ 2
-  // 首次進入 rescan：widget 文字是新的，翻譯 1 次（呼叫 1）
-  // 後續 rescan：widget 文字已在 seenTexts，全部過濾，translateUnits 不再被呼叫
-  // 容許 ≤ 2 以應對 debounce 邊界情況（兩個相鄰 mutation 在 debounce window 內）
-  const callCount = await evaluate('window.__translateUnitsCallCount');
+  // 每秒重建产生新节点，应各翻一次；但单次 mutation generation 不应回环。
+  const callCount = await evaluate('window.__dynamicUnitsCallCount');
   expect(
     callCount,
-    `translateUnits 在 4.5s 內被呼叫了 ${callCount} 次，應 ≤ 2（seenTexts 去重失效）`
-  ).toBeLessThanOrEqual(2);
+    `4.5s 内动态翻译调用 ${callCount} 次，应覆盖约 4 个 generation 且无回环`,
+  ).toBeGreaterThanOrEqual(3);
+  expect(callCount).toBeLessThanOrEqual(6);
+
+  await expect.poll(
+    () => evaluate(`document.querySelector('#widget-title')?.textContent || ''`),
+    { timeout: 900, intervals: [50, 100] },
+  ).toContain('已翻譯');
 
   await page.close();
 });

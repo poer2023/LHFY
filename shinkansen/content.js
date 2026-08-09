@@ -7,6 +7,7 @@
 (function(SK) {
 
   const STATE = SK.STATE;
+  let editModeActive = false;
 
   function getVisibleArticles() {
     return Array.from(document.querySelectorAll('article'))
@@ -33,7 +34,7 @@
       document.body;
   }
 
-  function shouldSkipSimplifiedChinesePage(settings) {
+  function shouldSkipSimplifiedChinesePage(settings, units = []) {
     const enabled = (settings.skipSimplifiedChinesePage ?? settings.skipTraditionalChinesePage) !== false;
     if (!enabled) return false;
 
@@ -41,6 +42,17 @@
       SK.sendLog('info', 'translate', 'skip simplified-page precheck on feed-like page', {
         url: location.href,
         articles: getVisibleArticles().length,
+      });
+      return false;
+    }
+
+    // A simplified-Chinese shell does not imply that the page content is fully
+    // Chinese. Webmail, dashboards and mixed-language feeds often keep Chinese
+    // navigation around an English/Japanese/Korean document. The collector is
+    // the stronger signal: if it found any eligible foreign unit, translate it.
+    if (Array.isArray(units) && units.length > 0) {
+      SK.sendLog('info', 'translate', 'simplified-page precheck kept mixed-language candidates', {
+        candidates: units.length,
       });
       return false;
     }
@@ -53,6 +65,59 @@
     }
     return false;
   }
+
+  function invalidateDynamicTranslationSession() {
+    STATE.dynamicAbortController?.abort();
+    STATE.dynamicAbortController = null;
+    STATE.translationEpoch = (STATE.translationEpoch || 0) + 1;
+    STATE.remainingUnitBudget = Infinity;
+  }
+
+  function startDynamicTranslationSession(remainingBudget) {
+    invalidateDynamicTranslationSession();
+    STATE.dynamicAbortController = new AbortController();
+    STATE.remainingUnitBudget = Number.isFinite(remainingBudget)
+      ? Math.max(0, remainingBudget)
+      : Infinity;
+  }
+
+  async function claimTabUnitBudget(requested, maxTotalUnits) {
+    try {
+      const response = await browser.runtime.sendMessage({
+        type: 'CLAIM_TAB_UNIT_BUDGET',
+        payload: { requested, maxTotalUnits },
+      });
+      if (response?.ok && Number.isFinite(Number(response.granted))) {
+        return {
+          granted: Math.max(0, Math.min(requested, Math.floor(Number(response.granted)))),
+          remaining: response.unlimited ? Infinity : Math.max(0, Number(response.remaining) || 0),
+        };
+      }
+    } catch { /* test/legacy background fallback below */ }
+    const limit = Number(maxTotalUnits);
+    const granted = Number.isFinite(limit) && limit > 0
+      ? Math.min(requested, Math.floor(limit))
+      : requested;
+    return {
+      granted,
+      remaining: Number.isFinite(limit) && limit > 0 ? Math.max(0, limit - granted) : Infinity,
+    };
+  }
+
+  function reportFrameState({ resetTab = false } = {}) {
+    return browser.runtime.sendMessage({
+      type: 'REPORT_FRAME_STATE',
+      payload: {
+        resetTab,
+        translated: STATE.translated,
+        translating: STATE.translating,
+        editing: typeof editModeActive === 'boolean' ? editModeActive : false,
+        engine: STATE.translatedBy,
+        coverage: STATE.lastTranslationStats,
+      },
+    }).catch(() => null);
+  }
+  SK.reportFrameState = reportFrameState;
 
   // ─── v0.88: Debug Bridge ──────────────────────────────
   window.addEventListener('shinkansen-debug-request', (e) => {
@@ -104,6 +169,7 @@
         translated: STATE.translated,
         translating: STATE.translating,
         segmentCount: STATE.originalHTML.size,
+        coverage: STATE.lastTranslationStats,
       });
     } else if (action === 'GET_YT_DEBUG') {
       // 暴露 YT 字幕翻譯的內部狀態，供除錯比對用
@@ -138,41 +204,13 @@
 
   // ─── 延遲 Rescan 機制 ────────────────────────────────
 
-  let rescanAttempts = 0;
-  let rescanTimer = null;
-
-  SK.cancelRescan = function cancelRescan() {
-    if (rescanTimer) {
-      clearTimeout(rescanTimer);
-      rescanTimer = null;
-    }
-    rescanAttempts = 0;
-  };
+  // Late content and MutationObserver changes must share one pending ledger.
+  // The old independent timer could race the SPA observer and bill the same
+  // node twice. Keep the compatibility hooks but route them to that queue.
+  SK.cancelRescan = function cancelRescan() {};
 
   function scheduleRescanForLateContent() {
-    SK.cancelRescan();
-    rescanTimer = setTimeout(rescanTick, SK.RESCAN_DELAYS_MS[0]);
-  }
-
-  async function rescanTick() {
-    rescanTimer = null;
-    if (!STATE.translated) return;
-    const newUnits = SK.collectParagraphs();
-    if (newUnits.length > 0) {
-      try {
-        const { done, failures } = await SK.translateUnits(newUnits);
-        if (!STATE.translated) return;
-        if (done > 0) {
-          SK.sendLog('info', 'translate', 'rescan caught new units', { done, failures: failures.length, attempt: rescanAttempts + 1 });
-        }
-      } catch (err) {
-        SK.sendLog('warn', 'translate', 'rescan failed', { error: err.message });
-      }
-    }
-    rescanAttempts += 1;
-    if (rescanAttempts < SK.RESCAN_DELAYS_MS.length) {
-      rescanTimer = setTimeout(rescanTick, SK.RESCAN_DELAYS_MS[rescanAttempts]);
-    }
+    SK.scheduleSpaObserverRescan?.();
   }
 
   // ─── 並行執行器 ──────────────────────────────────────
@@ -211,6 +249,7 @@
     };
     for (let i = 0; i < texts.length; i++) {
       const len = (texts[i] || '').length;
+      const translationContext = units[i]?.translationContext || null;
       if (len > maxChars) {
         flush();
         jobs.push({
@@ -220,13 +259,27 @@
           slots: [slotsList[i]],
           chars: len,
           oversized: true,
+          translationContext,
         });
         continue;
       }
-      if (cur && (cur.chars + len > maxChars || cur.texts.length >= maxUnits)) {
+      if (cur && (
+        cur.chars + len > maxChars ||
+        cur.texts.length >= maxUnits ||
+        cur.translationContext !== translationContext
+      )) {
         flush();
       }
-      if (!cur) cur = { start: i, texts: [], units: [], slots: [], chars: 0 };
+      if (!cur) {
+        cur = {
+          start: i,
+          texts: [],
+          units: [],
+          slots: [],
+          chars: 0,
+          translationContext,
+        };
+      }
       cur.texts.push(texts[i]);
       cur.units.push(units[i]);
       cur.slots.push(slotsList[i]);
@@ -240,16 +293,23 @@
 
   SK.translateUnits = async function translateUnits(units, { onProgress, glossary, signal, engine, modelOverride } = {}) {
     const total = units.length;
+    // Capture the exact visible source before any concurrent API response can
+    // arrive. React/SPA pages may replace the original nodes while translation
+    // is in flight; injection uses this text to rebind to the unique live node.
+    const sourceTexts = units.map(unit => SK.getUnitText(unit));
     const serialized = units.map(unit => {
       if (unit.kind === 'fragment') {
         return SK.serializeFragmentWithPlaceholders(unit);
+      }
+      if (unit.kind === 'attribute') {
+        return { text: SK.getUnitText(unit), slots: [] };
       }
       const el = unit.el;
       // v1.2.4: 移除 containsMedia 強制 slots:[] 的早返回。
       // 含媒體元素（如 <img> emoji + <a> 連結）的段落應正常序列化 slots，
       // 讓 LLM 能保留 <a> 佔位符，injection path B 的 fragment 注入已支援此情境。
       if (!SK.hasPreservableInline(el)) {
-        return { text: el.innerText.trim(), slots: [] };
+        return { text: SK.getUnitText(unit), slots: [] };
       }
       return SK.serializeWithPlaceholders(el);
     });
@@ -277,7 +337,7 @@
     const pageUsage = {
       inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUSD: 0,
       billedInputTokens: 0, billedCostUSD: 0,
-      cacheHits: 0,
+      cacheHits: 0, dedupedSegments: 0,
       engine: engine || null,
       model: modelOverride || null,
     };
@@ -285,6 +345,7 @@
     const failures = [];
     let rpdWarning = false;
     let hadAnyMismatch = false;
+    let integrityWarnings = 0;
 
     const t0All = Date.now();
     SK.sendLog('info', 'translate', 'translateUnits start', { batches: jobs.length, total, maxConcurrent });
@@ -303,6 +364,7 @@
               glossary: glossary || null,
               engine: engine || null,
               modelOverride: modelOverride || null,
+              translationContext: job.translationContext || null,
             },
           }),
           new Promise((_, reject) =>
@@ -314,7 +376,11 @@
         const apiCalls = job.texts.length - cacheHit;
         SK.sendLog('info', 'translate', `batch ${batchIdx + 1}/${jobs.length} done`, { elapsed, cacheHits: cacheHit, apiCalls });
         if (!response?.ok) throw new Error(response?.error || '未知错误');
+        if (signal?.aborted) return;
         const translations = response.result;
+        if (!Array.isArray(translations) || translations.length !== job.texts.length) {
+          throw new Error(`返回段数异常：预期 ${job.texts.length}，实际 ${Array.isArray(translations) ? translations.length : 0}`);
+        }
         if (response.usage) {
           pageUsage.inputTokens += response.usage.inputTokens || 0;
           pageUsage.outputTokens += response.usage.outputTokens || 0;
@@ -323,13 +389,31 @@
           pageUsage.billedInputTokens += response.usage.billedInputTokens || 0;
           pageUsage.billedCostUSD += response.usage.billedCostUSD || 0;
           pageUsage.cacheHits += response.usage.cacheHits || 0;
+          pageUsage.dedupedSegments = (pageUsage.dedupedSegments || 0) + (response.usage.dedupedSegments || 0);
           pageUsage.engine = response.usage.engine || pageUsage.engine;
           pageUsage.model = response.usage.model || pageUsage.model;
         }
         if (response.rpdExceeded) rpdWarning = true;
         if (response.hadMismatch) hadAnyMismatch = true;
-        translations.forEach((tr, j) => SK.injectTranslation(job.units[j], tr, job.slots[j]));
-        done += job.texts.length;
+        let applied = 0;
+        translations.forEach((tr, j) => {
+          const injection = SK.injectTranslation(
+            job.units[j],
+            tr,
+            job.slots[j],
+            sourceTexts[job.start + j],
+          );
+          if (injection?.applied) applied++;
+          else failures.push({ start: job.start + j, count: 1, error: '译文为空或页面节点已失效' });
+          if (injection?.applied && injection.integrity !== 'complete') integrityWarnings++;
+          if (injection?.recoveredLiveUnit) {
+            SK.sendLog('info', 'translate', 'rebound stale SPA node before injection', {
+              start: job.start + j,
+              kind: job.units[j]?.kind,
+            });
+          }
+        });
+        done += applied;
         if (onProgress) onProgress(done, total, hadAnyMismatch);
       } catch (err) {
         const elapsed = Date.now() - t0;
@@ -340,7 +424,7 @@
 
     SK.sendLog('info', 'translate', 'translateUnits complete', { elapsed: Date.now() - t0All, done, total, failures: failures.length });
 
-    return { done, total, failures, pageUsage, rpdWarning };
+    return { done, total, failures, pageUsage, rpdWarning, integrityWarnings };
   };
 
   // ─── Google Docs 偵測 ────────────────────────────────
@@ -408,18 +492,24 @@
       settings = await browser.storage.sync.get(null);
     } catch (_) { /* 讀取失敗用 default */ }
 
-    if (shouldSkipSimplifiedChinesePage(settings)) return;
+    let units = SK.collectParagraphs();
+    if (shouldSkipSimplifiedChinesePage(settings, units)) return;
 
     STATE.translating = true;
     STATE.abortController = new AbortController();
     const translateStartTime = Date.now();
     const abortSignal = STATE.abortController.signal;
 
-    let units = SK.collectParagraphs();
     if (units.length === 0) {
+      STATE.lastTranslationStats = {
+        total: 0, attempted: 0, done: 0, failed: 0, truncated: 0,
+        integrityWarnings: 0, cacheHits: 0, dedupedSegments: 0,
+        ...(SK.auditTranslationCoverage?.() || {}),
+      };
       SK.showToast('error', '找不到可翻译的内容', { autoHideMs: 3000 });
       STATE.translating = false;
       STATE.abortController = null;
+      reportFrameState();
       return;
     }
 
@@ -430,13 +520,36 @@
       if (Number.isFinite(v) && v >= 0) maxTotalUnits = v;
     }
 
-    let truncatedCount = 0;
-    if (maxTotalUnits > 0 && units.length > maxTotalUnits) {
-      truncatedCount = units.length - maxTotalUnits;
-      SK.sendLog('warn', 'translate', 'page truncated', { total: units.length, limit: maxTotalUnits, skipped: truncatedCount });
-      units = units.slice(0, maxTotalUnits);
+    const discoveredUnitCount = units.length;
+    const budgetClaim = await claimTabUnitBudget(discoveredUnitCount, maxTotalUnits);
+    let truncatedCount = discoveredUnitCount - budgetClaim.granted;
+    if (truncatedCount > 0) {
+      SK.sendLog('warn', 'translate', 'tab page budget truncated frame units', {
+        discovered: discoveredUnitCount,
+        granted: budgetClaim.granted,
+        skipped: truncatedCount,
+      });
+      units = units.slice(0, budgetClaim.granted);
     }
     const total = units.length;
+    if (total === 0) {
+      STATE.lastTranslationStats = {
+        total: discoveredUnitCount,
+        attempted: 0,
+        done: 0,
+        failed: 0,
+        truncated: truncatedCount,
+        integrityWarnings: 0,
+        cacheHits: 0,
+        dedupedSegments: 0,
+        ...(SK.auditTranslationCoverage?.() || {}),
+      };
+      STATE.translating = false;
+      STATE.abortController = null;
+      SK.showToast('error', '已达到本页翻译段落上限，剩余内容未发送', { autoHideMs: 4000 });
+      reportFrameState();
+      return;
+    }
 
     // ─── 術語表前置流程 ────────────────────────────
     let glossaryEnabled = false;
@@ -453,11 +566,7 @@
       }
     }
 
-    const preSerialized = units.map(unit => {
-      if (unit.kind === 'fragment') return { text: (unit.parent?.innerText || '').trim() };
-      return { text: (unit.el?.innerText || '').trim() };
-    });
-    const preTexts = preSerialized.map(s => s.text);
+    const preTexts = units.map(unit => SK.getUnitText(unit));
 
     // 估算批次數
     let estUnitsPerBatch = SK.DEFAULT_UNITS_PER_BATCH;
@@ -547,7 +656,7 @@
         STATE._glossaryPromise = null;
       }
 
-      const { done, failures, pageUsage, rpdWarning } = await SK.translateUnits(units, {
+      const { done, failures, pageUsage, rpdWarning, integrityWarnings } = await SK.translateUnits(units, {
         glossary,
         signal: abortSignal,
         engine: options.engine || null,
@@ -560,14 +669,14 @@
 
       if (abortSignal.aborted) {
         SK.sendLog('info', 'translate', 'translation aborted', { done, total });
-        if (STATE.originalHTML.size > 0) {
-          STATE.originalHTML.forEach((originalHTML, el) => {
-            el.innerHTML = originalHTML;
-            el.removeAttribute('data-shinkansen-translated');
-          });
-          STATE.originalHTML.clear();
-        }
+        invalidateDynamicTranslationSession();
+        SK.restoreElementTranslations?.();
+        SK.restoreAttributeTranslations?.();
+        STATE.translatedHTML.clear();
         STATE.translated = false;
+        STATE.translatedBy = null;
+        STATE.translationRoute = null;
+        STATE.lastTranslationStats = null;
         SK.showToast('success', '已取消翻译', { progress: 1, stopTimer: true, autoHideMs: 2000 });
         return;
       }
@@ -581,11 +690,29 @@
         });
       }
 
-      STATE.translated = true;
-      STATE.translatedBy = pageUsage.engine || options.engine || 'deepseek';
+      const activeEngine = pageUsage.engine || options.engine || 'deepseek';
+      const activeModel = pageUsage.model || options.modelOverride || null;
+      STATE.translated = done > 0;
+      STATE.translatedBy = done > 0 ? activeEngine : null;
+      STATE.translationRoute = done > 0
+        ? { engine: activeEngine, modelOverride: activeModel, glossary: glossary || null }
+        : null;
+      if (done > 0) startDynamicTranslationSession(budgetClaim.remaining);
+      STATE.lastTranslationStats = {
+        engine: activeEngine,
+        model: activeModel,
+        total: total + truncatedCount,
+        attempted: total,
+        done,
+        failed: Math.max(0, total - done),
+        truncated: truncatedCount,
+        integrityWarnings: integrityWarnings || 0,
+        cacheHits: pageUsage.cacheHits || 0,
+        dedupedSegments: pageUsage.dedupedSegments || 0,
+      };
+      Object.assign(STATE.lastTranslationStats, SK.auditTranslationCoverage?.() || {});
       STATE.stickyTranslate = false;
       STATE.stickySlot = null;
-      browser.runtime.sendMessage({ type: 'SET_BADGE_TRANSLATED' }).catch(() => {});
 
       if (!failures.length) {
         const totalTokens = pageUsage.inputTokens + pageUsage.outputTokens;
@@ -627,11 +754,20 @@
           localCacheHitSegments: pageUsage.cacheHits,
           url: location.href,
         });
-        SK.showToast('success', successMsg, {
-          progress: 1,
-          stopTimer: true,
-          detail,
-        });
+        const residualEligible = STATE.lastTranslationStats.residualEligible || 0;
+        if (residualEligible > 0 && STATE.remainingUnitBudget > 0) {
+          SK.showToast('loading', `首轮完成，正在补扫 ${residualEligible} 处新内容`, {
+            progress: 1,
+            stopTimer: false,
+            detail,
+          });
+        } else {
+          SK.showToast('success', successMsg, {
+            progress: 1,
+            stopTimer: true,
+            detail,
+          });
+        }
       }
 
       // 記錄用量到 IndexedDB
@@ -665,8 +801,8 @@
         }, 1500);
       }
 
-      scheduleRescanForLateContent();
       SK.startSpaObserver();
+      scheduleRescanForLateContent();
     } catch (err) {
       SK.sendLog('error', 'translate', 'translatePage error', { error: err.message || String(err) });
       if (!abortSignal.aborted) {
@@ -675,6 +811,7 @@
     } finally {
       STATE.translating = false;
       STATE.abortController = null;
+      reportFrameState();
     }
   };
 
@@ -682,19 +819,21 @@
 
   function restorePage() {
     if (editModeActive) toggleEditMode(false);
+    invalidateDynamicTranslationSession();
     SK.cancelRescan();
     SK.stopSpaObserver();
-    STATE.originalHTML.forEach((originalHTML, el) => {
-      el.innerHTML = originalHTML;
-      el.removeAttribute('data-shinkansen-translated');
-    });
-    STATE.originalHTML.clear();
-    STATE.translatedHTML.clear();
+    SK.restoreElementTranslations?.();
+    SK.restoreAttributeTranslations?.();
     STATE.translated = false;
     STATE.translatedBy = null;  // v1.4.0
+    STATE.translationRoute = null;
+    STATE.lastTranslationStats = null;
     STATE.stickyTranslate = false;
     STATE.stickySlot = null;    // v1.4.12
-    browser.runtime.sendMessage({ type: 'CLEAR_BADGE' }).catch(() => {});
+    browser.runtime.sendMessage({
+      type: 'RESET_TAB_TRANSLATION_SESSION',
+      payload: { clearCoverage: false },
+    }).catch(() => null).finally(() => reportFrameState());
     // 清除舊版 sticky session，避免升級後殘留狀態。
     browser.runtime.sendMessage({ type: 'STICKY_CLEAR' }).catch(() => {});
     SK.showToast('success', '已还原原文', { progress: 1, autoHideMs: 2000 });
@@ -710,6 +849,7 @@
   // （通常 2-4 個，而非 10+），Google MT 不再被過多標記搞亂位置。
   SK.translateUnitsGoogle = async function translateUnitsGoogle(units, { onProgress, signal } = {}) {
     const total = units.length;
+    const sourceTexts = units.map(unit => SK.getUnitText(unit));
 
     // ── 序列化：只標 <a> 連結與 atomic 元素（footnote sup 等），其餘取純文字 ──
     // 使用 Google Translate 專用序列化（【N】標記），避免 Gemini 路徑的 ⟦N⟧ 標記
@@ -717,6 +857,9 @@
     const serialized = units.map(unit => {
       if (unit.kind === 'fragment') {
         return SK.serializeFragmentForGoogleTranslate(unit);
+      }
+      if (unit.kind === 'attribute') {
+        return { text: SK.getUnitText(unit), slots: [] };
       }
       return SK.serializeForGoogleTranslate(unit.el);
     });
@@ -727,6 +870,7 @@
     let done = 0;
     let totalChars = 0;
     const failures = [];
+    let integrityWarnings = 0;
 
     const jobs = packBatches(texts, units, slotsList, 20, 4000);
     const t0All = Date.now();
@@ -739,26 +883,46 @@
         const response = await Promise.race([
           browser.runtime.sendMessage({
             type: 'TRANSLATE_BATCH_GOOGLE',
-            payload: { texts: job.texts },
+            payload: {
+              texts: job.texts,
+              translationContext: job.translationContext || null,
+            },
           }),
           new Promise((_, reject) =>
             setTimeout(() => reject(new Error('批次超时（90s）')), BATCH_TIMEOUT_MS)
           ),
         ]);
         if (!response?.ok) throw new Error(response?.error || '未知错误');
+        if (signal?.aborted) return;
         totalChars += response.usage?.chars || 0;
         const translations = response.result;
+        if (!Array.isArray(translations) || translations.length !== job.texts.length) {
+          throw new Error(`返回段数异常：预期 ${job.texts.length}，实际 ${Array.isArray(translations) ? translations.length : 0}`);
+        }
         translations.forEach((tr, j) => {
           const unit = job.units[j];
-          if (!tr) return;
+          if (!tr) {
+            failures.push({ start: job.start + j, count: 1, error: '译文为空' });
+            return;
+          }
           const slots = job.slots[j];
           // 【N】/【/N】/【*N】 換回 ⟦N⟧/⟦/N⟧/⟦*N⟧，走現有 deserializeWithPlaceholders
           const restored = slots?.length
             ? SK.restoreGoogleTranslateMarkers(tr)
             : tr;
-          SK.injectTranslation(unit, restored, slots || []);
+          const injection = SK.injectTranslation(
+            unit,
+            restored,
+            slots || [],
+            sourceTexts[job.start + j],
+          );
+          if (injection?.applied) {
+            done++;
+            if (injection.integrity !== 'complete') integrityWarnings++;
+          } else {
+            failures.push({ start: job.start + j, count: 1, error: '页面节点已失效' });
+          }
         });
-        done += job.texts.length;
         if (onProgress) onProgress(done, total);
       } catch (err) {
         SK.sendLog('error', 'translate', `google batch ${batchIdx + 1} FAILED`, { error: err.message });
@@ -770,7 +934,67 @@
       elapsed: Date.now() - t0All, done, total, failures: failures.length, chars: totalChars,
     });
 
-    return { done, total, failures, chars: totalChars };
+    return { done, total, failures, chars: totalChars, integrityWarnings };
+  };
+
+  // 动态内容必须沿用首次翻译的引擎、模型与术语表。过去 Google 页面和备用模型
+  // 在 rescan 时会悄悄切回默认主 LLM，既破坏一致性也可能产生意外费用。
+  SK.translateDynamicUnits = async function translateDynamicUnits(units, { onProgress, signal } = {}) {
+    if (!STATE.dynamicAbortController || STATE.dynamicAbortController.signal.aborted) {
+      STATE.dynamicAbortController = new AbortController();
+    }
+    const sessionController = STATE.dynamicAbortController;
+    const epoch = STATE.translationEpoch || 0;
+    const sessionSignal = sessionController.signal;
+    const effectiveSignal = signal && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([sessionSignal, signal])
+      : sessionSignal;
+    if (effectiveSignal.aborted) {
+      return { done: 0, total: 0, failures: [], skippedByBudget: 0 };
+    }
+
+    const budgetClaim = await claimTabUnitBudget(units.length, null);
+    if (effectiveSignal.aborted || epoch !== (STATE.translationEpoch || 0)) {
+      return { done: 0, total: 0, failures: [], skippedByBudget: units.length, staleSession: true };
+    }
+    STATE.remainingUnitBudget = budgetClaim.remaining;
+    const effectiveUnits = units.slice(0, budgetClaim.granted);
+    const skippedByBudget = units.length - effectiveUnits.length;
+    if (effectiveUnits.length === 0) {
+      return { done: 0, total: 0, failures: [], skippedByBudget };
+    }
+
+    const route = STATE.translationRoute || { engine: STATE.translatedBy || 'deepseek' };
+    let result;
+    if (route.engine === 'google') {
+      result = await SK.translateUnitsGoogle(effectiveUnits, { onProgress, signal: effectiveSignal });
+    } else {
+      result = await SK.translateUnits(effectiveUnits, {
+        onProgress,
+        signal: effectiveSignal,
+        glossary: route.glossary || null,
+        engine: route.engine || null,
+        modelOverride: route.modelOverride || null,
+      });
+    }
+    if (effectiveSignal.aborted || epoch !== (STATE.translationEpoch || 0)) {
+      return { ...result, done: 0, skippedByBudget, staleSession: true };
+    }
+    if (STATE.lastTranslationStats) {
+      STATE.lastTranslationStats.total += result.total || 0;
+      STATE.lastTranslationStats.attempted += result.total || 0;
+      STATE.lastTranslationStats.done += result.done || 0;
+      // `failed` is an unresolved current-batch signal, not a lifetime attempt
+      // counter. Previously failed nodes may succeed on a later dynamic retry;
+      // residualEligible below remains the page-level source of truth.
+      STATE.lastTranslationStats.failed = Math.max(0, (result.total || 0) - (result.done || 0));
+      STATE.lastTranslationStats.integrityWarnings += result.integrityWarnings || 0;
+      STATE.lastTranslationStats.cacheHits += result.pageUsage?.cacheHits || 0;
+      STATE.lastTranslationStats.dedupedSegments += result.pageUsage?.dedupedSegments || 0;
+      Object.assign(STATE.lastTranslationStats, SK.auditTranslationCoverage?.() || {});
+    }
+    reportFrameState();
+    return { ...result, skippedByBudget };
   };
 
   // ─── v1.4.0: Google Translate 翻譯整頁 ──────────────────────
@@ -804,18 +1028,25 @@
     // 簡中偵測（與 LLM 路徑相同邏輯）
     let settings = {};
     try { settings = await browser.storage.sync.get(null); } catch (_) {}
-    if (shouldSkipSimplifiedChinesePage(settings)) return;
+    let units = SK.collectParagraphs();
+    if (shouldSkipSimplifiedChinesePage(settings, units)) return;
 
     STATE.translating = true;
     STATE.abortController = new AbortController();
     const translateStartTime = Date.now();
     const abortSignal = STATE.abortController.signal;
 
-    let units = SK.collectParagraphs();
     if (units.length === 0) {
+      STATE.lastTranslationStats = {
+        engine: 'google', model: null,
+        total: 0, attempted: 0, done: 0, failed: 0, truncated: 0,
+        integrityWarnings: 0, cacheHits: 0, dedupedSegments: 0,
+        ...(SK.auditTranslationCoverage?.() || {}),
+      };
       SK.showToast('error', '找不到可翻译的内容', { autoHideMs: 3000 });
       STATE.translating = false;
       STATE.abortController = null;
+      reportFrameState();
       return;
     }
 
@@ -823,17 +1054,36 @@
     let maxTotalUnits = SK.DEFAULT_MAX_TOTAL_UNITS;
     const v = settings.maxTranslateUnits;
     if (Number.isFinite(v) && v >= 0) maxTotalUnits = v;
-    let truncatedCount = 0;
-    if (maxTotalUnits > 0 && units.length > maxTotalUnits) {
-      truncatedCount = units.length - maxTotalUnits;
-      units = units.slice(0, maxTotalUnits);
-    }
+    const discoveredUnitCount = units.length;
+    const budgetClaim = await claimTabUnitBudget(discoveredUnitCount, maxTotalUnits);
+    let truncatedCount = discoveredUnitCount - budgetClaim.granted;
+    if (truncatedCount > 0) units = units.slice(0, budgetClaim.granted);
     const total = units.length;
+    if (total === 0) {
+      STATE.lastTranslationStats = {
+        engine: 'google',
+        model: null,
+        total: discoveredUnitCount,
+        attempted: 0,
+        done: 0,
+        failed: 0,
+        truncated: truncatedCount,
+        integrityWarnings: 0,
+        cacheHits: 0,
+        dedupedSegments: 0,
+        ...(SK.auditTranslationCoverage?.() || {}),
+      };
+      STATE.translating = false;
+      STATE.abortController = null;
+      SK.showToast('error', '已达到本页翻译段落上限，剩余内容未发送', { autoHideMs: 4000 });
+      reportFrameState();
+      return;
+    }
 
     SK.showToast('loading', `${labelPrefix}Google 翻译中… 0 / ${total}`, { progress: 0, startTimer: true });
 
     try {
-      const { done, failures, chars } = await SK.translateUnitsGoogle(units, {
+      const { done, failures, chars, integrityWarnings } = await SK.translateUnitsGoogle(units, {
         signal: abortSignal,
         onProgress: (d, t) => SK.showToast('loading', `${labelPrefix}Google 翻译中… ${d} / ${t}`, {
           progress: d / t,
@@ -841,14 +1091,14 @@
       });
 
       if (abortSignal.aborted) {
-        if (STATE.originalHTML.size > 0) {
-          STATE.originalHTML.forEach((originalHTML, el) => {
-            el.innerHTML = originalHTML;
-            el.removeAttribute('data-shinkansen-translated');
-          });
-          STATE.originalHTML.clear();
-        }
+        invalidateDynamicTranslationSession();
+        SK.restoreElementTranslations?.();
+        SK.restoreAttributeTranslations?.();
+        STATE.translatedHTML.clear();
         STATE.translated = false;
+        STATE.translatedBy = null;
+        STATE.translationRoute = null;
+        STATE.lastTranslationStats = null;
         SK.showToast('success', '已取消翻译', { progress: 1, stopTimer: true, autoHideMs: 2000 });
         return;
       }
@@ -861,21 +1111,44 @@
         });
       }
 
-      STATE.translated = true;
-      STATE.translatedBy = 'google';  // v1.4.0
+      STATE.translated = done > 0;
+      STATE.translatedBy = done > 0 ? 'google' : null;  // v1.4.0
+      STATE.translationRoute = done > 0 ? { engine: 'google', modelOverride: null, glossary: null } : null;
+      if (done > 0) startDynamicTranslationSession(budgetClaim.remaining);
+      STATE.lastTranslationStats = {
+        engine: 'google',
+        model: null,
+        total: total + truncatedCount,
+        attempted: total,
+        done,
+        failed: Math.max(0, total - done),
+        truncated: truncatedCount,
+        integrityWarnings: integrityWarnings || 0,
+        cacheHits: 0,
+        dedupedSegments: 0,
+      };
+      Object.assign(STATE.lastTranslationStats, SK.auditTranslationCoverage?.() || {});
       STATE.stickyTranslate = false;
       STATE.stickySlot = null;
-      browser.runtime.sendMessage({ type: 'SET_BADGE_TRANSLATED' }).catch(() => {});
 
       if (!failures.length) {
         const successMsg = truncatedCount > 0
           ? `Google 翻译完成（${total} 段，另有 ${truncatedCount} 段因页面过长被跳过）`
           : `Google 翻译完成（${total} 段）`;
-        SK.showToast('success', successMsg, {
-          progress: 1,
-          stopTimer: true,
-          detail: `${chars.toLocaleString()} 字元 · 免費`,
-        });
+        const residualEligible = STATE.lastTranslationStats.residualEligible || 0;
+        if (residualEligible > 0 && STATE.remainingUnitBudget > 0) {
+          SK.showToast('loading', `首轮完成，正在补扫 ${residualEligible} 处新内容`, {
+            progress: 1,
+            stopTimer: false,
+            detail: `${chars.toLocaleString()} 字元 · 免費`,
+          });
+        } else {
+          SK.showToast('success', successMsg, {
+            progress: 1,
+            stopTimer: true,
+            detail: `${chars.toLocaleString()} 字元 · 免費`,
+          });
+        }
       }
 
       // 記錄用量（engine 欄位由 background 的 handleTranslateGoogle 寫入）
@@ -883,8 +1156,8 @@
         segments: total, chars, elapsed: Date.now() - translateStartTime, url: location.href,
       });
 
-      scheduleRescanForLateContent();
       SK.startSpaObserver();
+      scheduleRescanForLateContent();
     } catch (err) {
       SK.sendLog('error', 'translate', 'translatePageGoogle error', { error: err.message || String(err) });
       if (!abortSignal.aborted) {
@@ -893,19 +1166,21 @@
     } finally {
       STATE.translating = false;
       STATE.abortController = null;
+      reportFrameState();
     }
   };
 
   // ─── 編輯譯文模式 ────────────────────────────────────
-
-  let editModeActive = false;
 
   function toggleEditMode(forceState) {
     if (!STATE.translated && forceState !== false) {
       return { ok: false, error: 'translation not complete' };
     }
     const enable = typeof forceState === 'boolean' ? forceState : !editModeActive;
-    const els = document.querySelectorAll('[data-shinkansen-translated]');
+    const roots = SK.collectTranslationRoots?.() || [document.body];
+    const els = roots.flatMap(root =>
+      Array.from(root.querySelectorAll?.('[data-shinkansen-translated]') || [])
+    );
     if (els.length === 0) return { ok: false, error: 'no translated elements' };
 
     for (const el of els) {
@@ -919,6 +1194,7 @@
     }
     editModeActive = enable;
     SK.sendLog('info', 'system', enable ? 'edit mode ON' : 'edit mode OFF', { elements: els.length });
+    reportFrameState();
     return { ok: true, editing: editModeActive, elements: els.length };
   }
 
@@ -985,6 +1261,15 @@
   SK.handleTranslatePreset = handleTranslatePreset;
 
   browser.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg?.type === 'TRANSLATE') {
+      if (!STATE.translated && !STATE.translating) handleTranslatePreset(Number(msg.payload?.slot) || 2);
+      return;
+    }
+    if (msg?.type === 'RESTORE') {
+      if (STATE.translating) STATE.abortController?.abort();
+      else if (STATE.translated) restorePage();
+      return;
+    }
     if (msg?.type === 'TRANSLATE_PRESET') {
       handleTranslatePreset(Number(msg.payload?.slot));
       return;
@@ -998,8 +1283,19 @@
       sendResponse(toggleEditMode());
       return true;
     }
+    if (msg?.type === 'REQUEST_FRAME_STATE') {
+      reportFrameState();
+      sendResponse({ ok: true, frameStateReported: true });
+      return true;
+    }
     if (msg?.type === 'GET_STATE') {
-      sendResponse({ ok: true, translated: STATE.translated, editing: editModeActive });
+      sendResponse({
+        ok: true,
+        translated: STATE.translated,
+        editing: editModeActive,
+        engine: STATE.translatedBy,
+        coverage: STATE.lastTranslationStats,
+      });
       return true;
     }
     // v1.2.12: YouTube 字幕翻譯開關（popup toggle 用）
@@ -1076,6 +1372,20 @@
         selectorPath: buildSelectorPath(unit.el),
       };
     }
+    if (unit.kind === 'attribute') {
+      const text = SK.getUnitText(unit);
+      return {
+        index: i,
+        kind: 'attribute',
+        attribute: unit.attribute,
+        tag: unit.el?.tagName || null,
+        id: unit.el?.id || null,
+        textLength: text.length,
+        textPreview: text.slice(0, 200),
+        hasMedia: false,
+        selectorPath: buildSelectorPath(unit.el),
+      };
+    }
     const el = unit.el;
     return {
       index: i,
@@ -1096,11 +1406,14 @@
     },
     collectParagraphsWithStats() {
       const stats = {};
-      const units = SK.collectParagraphs(document.body, stats);
+      const units = SK.collectParagraphs(undefined, stats);
       return {
         units: units.map(unitSummary),
         skipStats: stats,
       };
+    },
+    auditTranslationCoverage() {
+      return SK.auditTranslationCoverage?.() || null;
     },
     serialize(el) { return SK.serializeWithPlaceholders(el); },
     deserialize(text, slots) { return SK.deserializeWithPlaceholders(text, slots); },
@@ -1124,6 +1437,7 @@
         replacedCount: STATE.originalHTML.size,
         cacheSize: STATE.cache.size,
         guardCacheSize: STATE.translatedHTML.size,
+        coverage: STATE.lastTranslationStats,
       };
     },
     setTestState(overrides) {
@@ -1151,7 +1465,7 @@
 
   // ─── 初始化 ──────────────────────────────────────────
 
-  browser.runtime.sendMessage({ type: 'CLEAR_BADGE' }).catch(() => {});
+  reportFrameState({ resetTab: window === window.top });
 
   SK.sendLog('info', 'system', 'content script ready', { version: browser.runtime.getManifest().version, url: location.href });
 
@@ -1186,9 +1500,8 @@
         SK.sendLog('info', 'system', 'page reload, legacy sticky cleared', { navType, url: location.href });
       }
 
-      const { autoTranslate = false } = await browser.storage.sync.get('autoTranslate');
-      if (!autoTranslate) return;
-      if (await SK.isDomainWhitelisted()) {
+      const autoState = await browser.runtime.sendMessage({ type: 'GET_TAB_AUTO_TRANSLATE_STATE' });
+      if (autoState?.ok && autoState.shouldTranslate) {
         SK.sendLog('info', 'system', 'domain in auto-translate list, translating on load', { url: location.href });
         // v1.4.16: toast 前綴顯示「[自動翻譯]」讓使用者知道本次是 whitelist 觸發的，不是自己按的
         SK.translatePage({ label: '自动翻译' });

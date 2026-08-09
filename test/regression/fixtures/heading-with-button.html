@@ -16,7 +16,7 @@
     <!-- 情境 2: 正常 H3 無按鈕 → 應該被偵測 -->
     <h3 id="normal-heading">The beginning of Disneyland and its extraordinary growth into a global empire</h3>
 
-    <!-- 情境 3: LI 含按鈕（真正的 widget 卡片）→ 不應被偵測 -->
+    <!-- 情境 3: LI 含按鈕（widget 卡片）→ 容器不整塊注入，但安全葉節點應被偵測 -->
     <ul>
       <li id="widget-card">
         <button>Follow</button>

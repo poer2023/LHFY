@@ -52,7 +52,7 @@ describe('button label detection', () => {
     return env;
   }
 
-  test('navigation button labels are collected while widget buttons stay skipped', () => {
+  test('navigation labels and safe widget leaves/buttons are collected', () => {
     setupEnv();
 
     const stats = {};
@@ -69,14 +69,18 @@ describe('button label detection', () => {
     expect(mobileUnit).toBeDefined();
     expect(mobileUnit.startNode.nodeValue.trim()).toBe('Resources');
 
-    const widgetUnit = units.find(unit =>
-      unit.el?.id === 'widget' ||
-      unit.el?.id === 'follow-button' ||
-      unit.el?.closest?.('#widget')
+    const widgetLeafUnit = units.find(unit =>
+      env.window.__SK.getUnitText(unit) === 'Jane Doe'
     );
-    expect(widgetUnit).toBeUndefined();
+    expect(widgetLeafUnit).toBeDefined();
 
-    expect(stats.buttonLabel || 0).toBeGreaterThanOrEqual(2);
+    const followUnit = units.find(unit =>
+      unit.kind === 'fragment' && unit.el?.id === 'follow-button'
+    );
+    expect(followUnit).toBeDefined();
+    expect(env.window.__SK.getUnitText(followUnit)).toBe('Follow');
+
+    expect(stats.buttonLabel || 0).toBeGreaterThanOrEqual(3);
     expect(stats.interactiveWidget || 0).toBeGreaterThanOrEqual(1);
   });
 

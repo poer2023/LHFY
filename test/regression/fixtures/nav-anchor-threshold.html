@@ -6,16 +6,16 @@
 </head>
 <body>
   <!--
-    對應 v1.0.16 修的「anchor 偵測門檻過低導致主選單部分翻譯」。
+    v1.0.16 曾以 20 字元門檻排除主選單短連結；現在主導航需要完整翻譯，
+    因此主导航、面包屑和普通可见短链接都完整翻译。
 
     結構特徵 (通則,不綁 Engadget):
-      <nav> 內的獨立 <a> 元素（無 <li> 包裹、無 block 祖先）走 anchor 偵測路徑。
-      v1.0.15 移除 NAV 硬排除後,這些 <a> 進入 collectParagraphs,
-      若文字長度 >= 舊門檻 12 就會被收為翻譯單位。
-      v1.0.16 將門檻提高到 20 字元,確保導覽列 label 不被翻譯。
+      带 main-nav 语义的站点主导航短链接应进入 collectParagraphs。
+      aria-label/class 明确标记的面包屑属于可见导航文案，也应收集。
 
     斷言:
-      - nav 內所有獨立 <a>（無論長短）都不出現在 units 裡
+      - main-nav 内的独立短链接都出现在 units 里
+      - 面包屑与普通正文短链接都出现在 units 里
       - <li> 內的 <a>（走 walker 路徑而非 anchor 路徑）仍被偵測
       - 正常 article 段落仍被偵測
   -->
@@ -25,8 +25,7 @@
     <p id="control-article">This is a normal article paragraph that should still be detected and translated as usual when the page also contains navigation links.</p>
   </article>
 
-  <!-- 測試目標 A: 主選單獨立 <a>,無 <li> 包裹,走 anchor 偵測路徑 -->
-  <!-- 這些全部都不應被偵測,無論文字長短 -->
+  <!-- 測試目標 A: 主選單獨立 <a>,無 <li> 包裹,应作为短导航链接收集 -->
   <nav id="main-nav">
     <a id="nav-short" href="/news"><span>News</span></a>
     <a id="nav-medium" href="/reviews"><span>Reviews</span></a>
@@ -34,7 +33,16 @@
     <a id="nav-long-15" href="/entertainment"><span>Entertainment News</span></a>
   </nav>
 
-  <!-- 測試目標 B: <li> 內的 <a>,走 walker 偵測路徑（透過 <li> block 進入） -->
+  <!-- 測試目標 B: 面包屑和普通正文短链接都应完整翻译 -->
+  <nav aria-label="Breadcrumb" class="breadcrumb">
+    <a id="breadcrumb-home" href="/">Home</a>
+    <a id="breadcrumb-section" href="/computing">Computing</a>
+  </nav>
+  <main>
+    <a id="ordinary-short-link" href="/help">Learn more</a>
+  </main>
+
+  <!-- 測試目標 C: <li> 內的 <a>,走 walker 偵測路徑（透過 <li> block 進入） -->
   <!-- 這些應被偵測（文字夠長的那些） -->
   <nav id="trending-nav">
     <ul>

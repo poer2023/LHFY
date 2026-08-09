@@ -24,6 +24,17 @@ import { RateLimiter } from './lib/rate-limiter.js';
 import { getLimitsForSettings } from './lib/tier-limits.js';
 import * as usageDB from './lib/usage-db.js'; // v0.86: 用量紀錄 IndexedDB
 import { getPricingForModel } from './lib/model-pricing.js';  // v1.4.12: preset 依 model 查定價
+import { isConfidentLatinLanguage } from './lib/language-confidence.js';
+import {
+  NAVIGATION_LABEL_TRANSLATION_CONTEXT,
+  TRANSLATION_CACHE_PROTOCOL_VERSION,
+  applyTranslationContextToConfig,
+  createSerialTaskQueue,
+  mergePlannedTranslations,
+  planColdCacheMisses,
+  scopeCacheTagForTranslationContext,
+  serializeTranslationCacheContext,
+} from './lib/batch-plan.js';
 
 debugLog('info', 'system', 'service worker started', { version: browser.runtime.getManifest().version });
 
@@ -133,9 +144,8 @@ function isAlreadyTargetLanguage(text, targetLanguage) {
   if (targetLanguage === 'ko') {
     return profile.hangul > 0 && profile.hangul / profile.total >= 0.45;
   }
-  if (targetLanguage === 'en') {
-    return profile.latin > 0 && profile.latin / profile.total >= 0.75
-      && profile.cjk === 0 && profile.kana === 0 && profile.hangul === 0;
+  if (targetLanguage === 'en' || targetLanguage === 'fr' || targetLanguage === 'es') {
+    return isConfidentLatinLanguage(text, targetLanguage);
   }
   return false;
 }
@@ -214,7 +224,9 @@ function estimateInputTokens(texts) {
 //   }
 const USAGE_KEY = 'usageStats';
 
-async function getUsageStats() {
+const enqueueUsageOperation = createSerialTaskQueue();
+
+async function readUsageStats() {
   const { [USAGE_KEY]: s } = await browser.storage.local.get(USAGE_KEY);
   return s || {
     totalInputTokens: 0,
@@ -224,24 +236,32 @@ async function getUsageStats() {
   };
 }
 
-async function addUsage(inputTokens, outputTokens, costUSD) {
-  const s = await getUsageStats();
-  s.totalInputTokens += inputTokens;
-  s.totalOutputTokens += outputTokens;
-  s.totalCostUSD += costUSD;
-  await browser.storage.local.set({ [USAGE_KEY]: s });
-  return s;
+function getUsageStats() {
+  return enqueueUsageOperation(() => readUsageStats());
 }
 
-async function resetUsageStats() {
-  const fresh = {
-    totalInputTokens: 0,
-    totalOutputTokens: 0,
-    totalCostUSD: 0,
-    since: new Date().toISOString(),
-  };
-  await browser.storage.local.set({ [USAGE_KEY]: fresh });
-  return fresh;
+function addUsage(inputTokens, outputTokens, costUSD) {
+  return enqueueUsageOperation(async () => {
+    const s = await readUsageStats();
+    s.totalInputTokens += inputTokens;
+    s.totalOutputTokens += outputTokens;
+    s.totalCostUSD += costUSD;
+    await browser.storage.local.set({ [USAGE_KEY]: s });
+    return s;
+  });
+}
+
+function resetUsageStats() {
+  return enqueueUsageOperation(async () => {
+    const fresh = {
+      totalInputTokens: 0,
+      totalOutputTokens: 0,
+      totalCostUSD: 0,
+      since: new Date().toISOString(),
+    };
+    await browser.storage.local.set({ [USAGE_KEY]: fresh });
+    return fresh;
+  });
 }
 
 function computeCostUSD(inputTokens, outputTokens, pricing) {
@@ -284,34 +304,240 @@ function computeBilledCostUSD(inputTokens, cachedTokens, outputTokens, pricing) 
 const BADGE_COLOR = '#cf3a2c';
 const BADGE_TEXT = '●';
 
-async function setTranslatedBadge(tabId) {
-  if (tabId == null) return;
+const tabBadgeSyncStates = new Map();
+
+async function applyTabBadgeState(tabId, translated, isCurrent) {
+  if (tabId == null || !isCurrent()) return false;
   try {
-    await browser.action.setBadgeBackgroundColor({ color: BADGE_COLOR, tabId });
-    // 某些 Chrome 版本支援白色 badge 文字，舊版本會忽略此呼叫
-    if (browser.action.setBadgeTextColor) {
-      await browser.action.setBadgeTextColor({ color: '#ffffff', tabId });
+    if (translated) {
+      await browser.action.setBadgeBackgroundColor({ color: BADGE_COLOR, tabId });
+      if (!isCurrent()) return false;
+      // 某些 Chrome 版本支援白色 badge 文字，舊版本會忽略此呼叫
+      if (browser.action.setBadgeTextColor) {
+        await browser.action.setBadgeTextColor({ color: '#ffffff', tabId });
+        if (!isCurrent()) return false;
+      }
     }
-    await browser.action.setBadgeText({ text: BADGE_TEXT, tabId });
+    if (!isCurrent()) return false;
+    await browser.action.setBadgeText({ text: translated ? BADGE_TEXT : '', tabId });
+    return isCurrent();
   } catch (err) {
-    debugLog('warn', 'system', 'setBadge failed', { error: err.message });
+    debugLog('warn', 'system', translated ? 'setBadge failed' : 'clearBadge failed', {
+      error: err.message,
+    });
+    return false;
   }
 }
 
-async function clearTranslatedBadge(tabId) {
-  if (tabId == null) return;
-  try {
-    await browser.action.setBadgeText({ text: '', tabId });
-  } catch (err) {
-    debugLog('warn', 'system', 'clearBadge failed', { error: err.message });
+/**
+ * Badge writes for one tab are revisioned and serialized. A translated=true
+ * report performs two or three awaited browser.action calls, so a newer clear
+ * could otherwise finish first and then be overwritten by that stale report.
+ */
+function scheduleTabBadgeState(tabId, translated) {
+  if (tabId == null) return Promise.resolve(false);
+  let state = tabBadgeSyncStates.get(tabId);
+  if (!state) {
+    state = { revision: 0, tail: Promise.resolve() };
+    tabBadgeSyncStates.set(tabId, state);
   }
+
+  const revision = ++state.revision;
+  const isCurrent = () => state.revision === revision;
+  const operation = state.tail
+    .catch(() => {})
+    .then(() => applyTabBadgeState(tabId, !!translated, isCurrent));
+  state.tail = operation;
+
+  return operation.finally(() => {
+    if (state.tail === operation && isCurrent()) tabBadgeSyncStates.delete(tabId);
+  });
+}
+
+// all_frames content scripts report independently. Keep tab-scoped coverage
+// and budget in the service worker so child frames cannot race the badge,
+// disappear from the popup summary, or each spend the full page limit.
+const tabFrameTranslationStates = new Map();
+const tabTranslationBudgets = new Map();
+const tabBudgetQueues = new Map();
+
+function tabBudgetStorageKey(tabId) {
+  return `lhfyTabUnitBudget:${tabId}`;
+}
+
+async function loadPersistedTabBudget(tabId) {
+  if (tabTranslationBudgets.has(tabId)) return tabTranslationBudgets.get(tabId);
+  try {
+    const key = tabBudgetStorageKey(tabId);
+    const saved = (await browser.storage.session.get(key))?.[key];
+    if (saved) {
+      const budget = {
+        limit: saved.unlimited ? Infinity : Math.max(0, Number(saved.limit) || 0),
+        remaining: saved.unlimited ? Infinity : Math.max(0, Number(saved.remaining) || 0),
+      };
+      tabTranslationBudgets.set(tabId, budget);
+      return budget;
+    }
+  } catch { /* storage.session unavailable: use in-memory fallback */ }
+  return null;
+}
+
+async function persistTabBudget(tabId, budget) {
+  try {
+    await browser.storage.session.set({
+      [tabBudgetStorageKey(tabId)]: Number.isFinite(budget.limit)
+        ? { unlimited: false, limit: budget.limit, remaining: budget.remaining }
+        : { unlimited: true },
+    });
+  } catch { /* storage.session unavailable: in-memory map still enforces this worker lifetime */ }
+}
+
+function queueTabBudgetTask(tabId, task) {
+  const previous = tabBudgetQueues.get(tabId) || Promise.resolve();
+  const next = previous.catch(() => {}).then(task);
+  tabBudgetQueues.set(tabId, next);
+  return next.finally(() => {
+    if (tabBudgetQueues.get(tabId) === next) tabBudgetQueues.delete(tabId);
+  });
+}
+
+async function resetTabTranslationSession(tabId, { clearCoverage = false } = {}) {
+  if (tabId == null) return;
+  if (clearCoverage) tabFrameTranslationStates.delete(tabId);
+  return queueTabBudgetTask(tabId, async () => {
+    tabTranslationBudgets.delete(tabId);
+    try { await browser.storage.session.remove(tabBudgetStorageKey(tabId)); } catch { /* fallback */ }
+  });
+}
+
+function aggregateTabTranslationState(tabId) {
+  const frameMap = tabFrameTranslationStates.get(tabId);
+  if (!frameMap || frameMap.size === 0) {
+    return { translated: false, translating: false, editing: false, engine: null, coverage: null };
+  }
+  const states = Array.from(frameMap.values());
+  const top = frameMap.get(0) || states[0];
+  const coverages = states.map(state => state.coverage).filter(Boolean);
+  let coverage = null;
+  if (coverages.length > 0) {
+    const sumFields = [
+      'total', 'attempted', 'done', 'failed', 'truncated',
+      'integrityWarnings', 'cacheHits', 'dedupedSegments',
+      'residualEligible', 'shadowRootCount',
+    ];
+    coverage = {};
+    for (const field of sumFields) {
+      coverage[field] = coverages.reduce((sum, item) => sum + (Number(item[field]) || 0), 0);
+    }
+    const expectedFrameDocuments = Math.max(
+      states.length,
+      1 + coverages.reduce((sum, item) => sum + (Number(item.frameCount) || 0), 0),
+    );
+    coverage.frameCount = Math.max(0, expectedFrameDocuments - 1);
+    coverage.reportedFrameCount = states.length;
+    coverage.inaccessibleFrameCount = Math.max(0, expectedFrameDocuments - states.length);
+    coverage.engine = top?.coverage?.engine || coverages.find(item => item.engine)?.engine || null;
+    coverage.model = top?.coverage?.model || coverages.find(item => item.model)?.model || null;
+  }
+  return {
+    translated: states.some(state => state.translated),
+    translating: states.some(state => state.translating),
+    editing: !!top?.editing,
+    engine: top?.engine || states.find(state => state.engine)?.engine || null,
+    coverage,
+  };
+}
+
+async function reportFrameTranslationState(payload, sender) {
+  const tabId = sender?.tab?.id;
+  if (tabId == null) throw new Error('missing sender tab');
+  const frameId = Number.isInteger(sender.frameId) ? sender.frameId : 0;
+  let frameMap = tabFrameTranslationStates.get(tabId);
+  if (!frameMap || (frameId === 0 && payload?.resetTab)) {
+    frameMap = new Map();
+    tabFrameTranslationStates.set(tabId, frameMap);
+  }
+  frameMap.set(frameId, {
+    translated: !!payload?.translated,
+    translating: !!payload?.translating,
+    editing: !!payload?.editing,
+    engine: payload?.engine || null,
+    coverage: payload?.coverage || null,
+    updatedAt: Date.now(),
+  });
+  const aggregate = aggregateTabTranslationState(tabId);
+  await scheduleTabBadgeState(tabId, aggregate.translated);
+  return aggregate;
+}
+
+async function refreshTabFrameTranslationStates(tabId) {
+  tabFrameTranslationStates.delete(tabId);
+  try {
+    await browser.tabs.sendMessage(tabId, { type: 'REQUEST_FRAME_STATE' });
+  } catch { /* restricted page or no receivers */ }
+  await new Promise(resolve => setTimeout(resolve, 80));
+  return aggregateTabTranslationState(tabId);
+}
+
+async function claimTabTranslationBudget(payload, sender) {
+  const tabId = sender?.tab?.id;
+  if (tabId == null) throw new Error('missing sender tab');
+  return queueTabBudgetTask(tabId, async () => {
+    const requested = Math.max(0, Math.floor(Number(payload?.requested) || 0));
+    let budget = await loadPersistedTabBudget(tabId);
+    if (!budget) {
+      const configured = Number(payload?.maxTotalUnits);
+      const limit = Number.isFinite(configured) && configured > 0
+        ? Math.floor(configured)
+        : Infinity;
+      budget = { limit, remaining: limit };
+      tabTranslationBudgets.set(tabId, budget);
+    }
+    const granted = Number.isFinite(budget.remaining)
+      ? Math.min(requested, Math.max(0, budget.remaining))
+      : requested;
+    if (Number.isFinite(budget.remaining)) budget.remaining -= granted;
+    await persistTabBudget(tabId, budget);
+    return {
+      granted,
+      remaining: Number.isFinite(budget.remaining) ? budget.remaining : -1,
+      limit: Number.isFinite(budget.limit) ? budget.limit : -1,
+      unlimited: !Number.isFinite(budget.limit),
+    };
+  });
+}
+
+function domainPatternMatches(pattern, hostname) {
+  const value = String(pattern || '').trim().toLowerCase();
+  if (!value || !hostname) return false;
+  if (value.startsWith('*.')) {
+    const root = value.slice(2);
+    return hostname === root || hostname.endsWith(`.${root}`);
+  }
+  return hostname === value;
+}
+
+async function getTabAutoTranslateState(sender) {
+  let hostname = '';
+  try { hostname = new URL(sender?.tab?.url || '').hostname.toLowerCase(); } catch { /* unsupported URL */ }
+  const { autoTranslate = false, domainRules = {} } = await browser.storage.sync.get([
+    'autoTranslate',
+    'domainRules',
+  ]);
+  const whitelisted = !!autoTranslate && (domainRules.whitelist || [])
+    .some(pattern => domainPatternMatches(pattern, hostname));
+  return { shouldTranslate: whitelisted, hostname };
 }
 
 // 分頁重新導航時自動清掉 badge(SPA 同站導航除外，需依賴 content.js 重新通知）
 browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.status === 'loading' && changeInfo.url) {
-    clearTranslatedBadge(tabId);
+  if (changeInfo.status === 'loading') {
+    resetTabTranslationSession(tabId, { clearCoverage: true }).catch(() => {});
+    scheduleTabBadgeState(tabId, false);
   }
+});
+browser.tabs.onRemoved?.addListener((tabId) => {
+  resetTabTranslationSession(tabId, { clearCoverage: true }).catch(() => {});
 });
 
 // ─── Legacy sticky cleanup ──────────────────────────────
@@ -525,13 +751,38 @@ const messageHandlers = {
     async: true,
     handler: () => resetUsageStats(),
   },
+  REPORT_FRAME_STATE: {
+    async: true,
+    handler: (payload, sender) => reportFrameTranslationState(payload, sender),
+  },
+  GET_TAB_TRANSLATION_STATE: {
+    async: true,
+    handler: async (payload) => refreshTabFrameTranslationStates(Number(payload?.tabId)),
+  },
+  CLAIM_TAB_UNIT_BUDGET: {
+    async: true,
+    handler: async (payload, sender) => claimTabTranslationBudget(payload, sender),
+  },
+  RESET_TAB_TRANSLATION_SESSION: {
+    async: true,
+    handler: async (payload, sender) => {
+      const tabId = Number.isInteger(payload?.tabId) ? payload.tabId : sender?.tab?.id;
+      await resetTabTranslationSession(tabId, { clearCoverage: payload?.clearCoverage !== false });
+      await scheduleTabBadgeState(tabId, false);
+      return { reset: true };
+    },
+  },
+  GET_TAB_AUTO_TRANSLATE_STATE: {
+    async: true,
+    handler: (_, sender) => getTabAutoTranslateState(sender),
+  },
   SET_BADGE_TRANSLATED: {
     async: true,
-    handler: (_, sender) => setTranslatedBadge(sender?.tab?.id),
+    handler: (_, sender) => scheduleTabBadgeState(sender?.tab?.id, true),
   },
   CLEAR_BADGE: {
     async: true,
-    handler: (_, sender) => clearTranslatedBadge(sender?.tab?.id),
+    handler: (_, sender) => scheduleTabBadgeState(sender?.tab?.id, false),
   },
   // Legacy sticky messages remain as no-op compatibility for content scripts
   // that were injected before an extension update.
@@ -745,7 +996,14 @@ async function handleTranslate(payload, sender, providerOverrides = {}, pricingO
   const glossary = payload.glossary || null;  // v0.69: 可選的術語對照表
 
   const configKey = getEngineConfigKey(engine);
-  const effectiveConfig = { ...getEngineConfig(settings, engine), ...configOverrides };
+  const translationContext = payload?.translationContext === NAVIGATION_LABEL_TRANSLATION_CONTEXT
+    ? NAVIGATION_LABEL_TRANSLATION_CONTEXT
+    : null;
+  const scopedCacheTag = scopeCacheTagForTranslationContext(cacheTag, translationContext);
+  const effectiveConfig = applyTranslationContextToConfig(
+    { ...getEngineConfig(settings, engine), ...configOverrides },
+    translationContext,
+  );
   const effectiveSettings = {
     ...settings,
     apiKey,
@@ -785,41 +1043,33 @@ async function handleTranslate(payload, sender, providerOverrides = {}, pricingO
     }
   }
 
-  // v0.70: 若有術語表，快取 key 加上 glossary hash 後綴，
-  // 確保「有術語表」與「無術語表」的翻譯分開快取。
-  // v1.4.12: cacheTag 由呼叫端明確指定（'_yt' = 字幕模式 / '' = 網頁翻譯含 preset）。
-  // 不再用 geminiOverrides 是否有值來判斷，因為 preset 快速鍵也會傳 { model } override，
-  // 會被誤判為字幕模式污染快取。
-  let glossaryKeySuffix = cacheTag;
-  const allGlossaryForHash = [
-    ...(glossary || []).map(e => `${e.source}:${e.target}`),
-    ...(fixedGlossaryEntries || []).map(e => `F:${e.source}:${e.target}`),
-  ];
-  if (allGlossaryForHash.length > 0) {
-    const fullHash = await cache.hashText(allGlossaryForHash.join('|'));
-    glossaryKeySuffix += '_g' + fullHash.slice(0, 12);
-  }
-  // v1.4.12: 把 engine + model 字串納入 cache key，避免同段文字在不同 preset 之間共用快取
-  // （例如先按 Alt+A 走 V4 Pro 翻過，再按 Alt+S 走 V4 Flash 應該重新打 API，不該命中舊譯文）。
+  // 快取上下文包含協定版本、引擎、完整有效 config（包括 systemInstruction / 字幕 prompt）
+  // 與術語表。任何會影響輸出的設定變更都會得到新的 context hash，避免沿用舊譯文。
   const modelStr = effectiveConfig?.model || 'unknown';
-  glossaryKeySuffix += '_e' + engine + '_m' + modelStr.replace(/[^a-z0-9.\-]/gi, '_');
+  const cacheContext = serializeTranslationCacheContext({
+    cacheTag: scopedCacheTag,
+    engine,
+    targetLanguage: payload?.targetLanguage || null,
+    effectiveConfig,
+    glossary,
+    fixedGlossary: fixedGlossaryEntries,
+  });
+  const cacheContextHash = await cache.hashText(cacheContext);
+  const cacheKeySuffix = `${scopedCacheTag}_p${TRANSLATION_CACHE_PROTOCOL_VERSION}_c${cacheContextHash.slice(0, 20)}`;
 
   // 1. 先撈快取
-  const cached = await cache.getBatch(texts, glossaryKeySuffix);
-  const missingIdxs = [];
-  const missingTexts = [];
-  cached.forEach((tr, i) => {
-    if (tr == null) {
-      missingIdxs.push(i);
-      missingTexts.push(texts[i]);
-    }
-  });
+  const cached = await cache.getBatch(texts, cacheKeySuffix);
+  // 同一冷批次內的相同原文只送 provider 一次，再映射回所有原位置。
+  const missPlan = planColdCacheMisses(texts, cached);
+  const missingTexts = missPlan.uniqueTexts;
 
-  const cacheHits = texts.length - missingTexts.length;
+  const cacheHits = texts.length - missPlan.missingCount;
   debugLog('info', 'cache', 'batch cache lookup', {
     total: texts.length,
     hits: cacheHits,
-    misses: missingTexts.length,
+    misses: missPlan.missingCount,
+    uniqueMisses: missingTexts.length,
+    deduplicatedMisses: missPlan.deduplicatedCount,
   });
 
   // 2. 缺的部分送 LLM(透過 rate limiter 節流)
@@ -866,8 +1116,8 @@ async function handleTranslate(payload, sender, providerOverrides = {}, pricingO
       costUSD: batchCostUSD,
       tabUrl: sender?.tab?.url,
     });
-    // 3. 寫回快取（帶 glossary suffix 確保有/無術語表分開存）
-    await cache.setBatch(missingTexts, fresh, glossaryKeySuffix);
+    // 3. 寫回快取（完整翻譯上下文已包含在 cacheKeySuffix）
+    await cache.setBatch(missingTexts, fresh, cacheKeySuffix);
     // 3.5 累計到全域使用量統計
     // v0.48: 改為累計「實付」值（套用 implicit cache 折扣後的等效 input tokens
     // 與實付費用），讓 popup 累計顯示的 token / 費用等於 Gemini 帳單實際扣款。
@@ -886,10 +1136,7 @@ async function handleTranslate(payload, sender, providerOverrides = {}, pricingO
   }
 
   // 4. 合併結果（快取 + 新翻譯）按原順序回傳
-  const result = cached.slice();
-  missingIdxs.forEach((idx, k) => {
-    result[idx] = fresh[k];
-  });
+  const result = mergePlannedTranslations(cached, missPlan, fresh);
   return {
     result,
     usage: {
@@ -906,6 +1153,7 @@ async function handleTranslate(payload, sender, providerOverrides = {}, pricingO
       billedInputTokens,
       billedCostUSD,
       cacheHits,
+      dedupedSegments: missPlan.deduplicatedCount,
     },
     // v0.90: RPD 軟性預算警告（不阻擋翻譯，只通知 content 端顯示提示）
     rpdExceeded: acquireResult?.rpdExceeded || false,
@@ -1171,21 +1419,31 @@ async function handleTranslateGoogle(payload, sender, cacheSuffix) {
     return { result: [], usage: { engine: 'google', chars: 0 } };
   }
   const targetLanguage = TARGET_LANGUAGES[normalizeTargetLanguage(payload?.targetLanguage)]?.google || 'zh-CN';
+  const translationContext = payload?.translationContext === NAVIGATION_LABEL_TRANSLATION_CONTEXT
+    ? NAVIGATION_LABEL_TRANSLATION_CONTEXT
+    : null;
+  const scopedCacheSuffix = scopeCacheTagForTranslationContext(cacheSuffix, translationContext);
+  const cacheContext = serializeTranslationCacheContext({
+    cacheTag: scopedCacheSuffix,
+    engine: 'google',
+    targetLanguage,
+    effectiveConfig: { targetLanguage },
+  });
+  const cacheContextHash = await cache.hashText(cacheContext);
+  const cacheKeySuffix = `${scopedCacheSuffix}_p${TRANSLATION_CACHE_PROTOCOL_VERSION}_c${cacheContextHash.slice(0, 20)}`;
 
   // 1. 先查快取（與 Gemini 快取共用 cache module，但 key suffix 不同）
-  const cached = await cache.getBatch(texts, cacheSuffix);
-  const missingIdxs = [];
-  const missingTexts = [];
-  cached.forEach((tr, i) => {
-    if (tr == null) {
-      missingIdxs.push(i);
-      missingTexts.push(texts[i]);
-    }
-  });
+  const cached = await cache.getBatch(texts, cacheKeySuffix);
+  const missPlan = planColdCacheMisses(texts, cached);
+  const missingTexts = missPlan.uniqueTexts;
 
-  const cacheHits = texts.length - missingTexts.length;
+  const cacheHits = texts.length - missPlan.missingCount;
   debugLog('info', 'cache', 'google batch cache lookup', {
-    total: texts.length, hits: cacheHits, misses: missingTexts.length,
+    total: texts.length,
+    hits: cacheHits,
+    misses: missPlan.missingCount,
+    uniqueMisses: missingTexts.length,
+    deduplicatedMisses: missPlan.deduplicatedCount,
   });
 
   // 2. 缺失的部分呼叫 Google Translate
@@ -1205,7 +1463,7 @@ async function handleTranslateGoogle(payload, sender, cacheSuffix) {
     });
 
     // 3. 寫回快取
-    await cache.setBatch(missingTexts, fresh, cacheSuffix);
+    await cache.setBatch(missingTexts, fresh, cacheKeySuffix);
 
     // 4. 記錄用量（費用 $0，以字元計）
     await usageDB.logTranslation({
@@ -1227,12 +1485,16 @@ async function handleTranslateGoogle(payload, sender, cacheSuffix) {
   }
 
   // 5. 合併結果
-  const result = cached.slice();
-  missingIdxs.forEach((idx, k) => { result[idx] = fresh[k]; });
+  const result = mergePlannedTranslations(cached, missPlan, fresh);
 
   return {
     result,
-    usage: { engine: 'google', chars: totalChars, cacheHits },
+    usage: {
+      engine: 'google',
+      chars: totalChars,
+      cacheHits,
+      dedupedSegments: missPlan.deduplicatedCount,
+    },
   };
 }
 
@@ -1268,11 +1530,30 @@ async function handleExtractGlossary(payload, sender) {
   const result = engine === 'gemini'
     ? await extractGeminiGlossary(compressedText, effectiveSettings)
     : await extractDeepSeekGlossary(compressedText, effectiveSettings);
-  const { glossary, usage, _diag } = result;
-  debugLog('info', 'glossary', `${engine} returned glossary`, { terms: glossary.length, usage, diag: _diag || null });
+  const { glossary: extractedGlossary, usage, _diag } = result;
+  const sourceLookup = String(compressedText || '').normalize('NFKC').toLocaleLowerCase();
+  const seenGlossarySources = new Set();
+  const glossary = (Array.isArray(extractedGlossary) ? extractedGlossary : []).filter(entry => {
+    const source = String(entry?.source || '').trim();
+    const target = String(entry?.target || '').trim();
+    const sourceKey = source.normalize('NFKC').toLocaleLowerCase();
+    if (!source || !target || sourceKey === target.normalize('NFKC').toLocaleLowerCase()) return false;
+    if (!sourceLookup.includes(sourceKey) || seenGlossarySources.has(sourceKey)) return false;
+    seenGlossarySources.add(sourceKey);
+    entry.source = source;
+    entry.target = target;
+    return true;
+  });
+  debugLog('info', 'glossary', `${engine} returned glossary`, {
+    terms: glossary.length,
+    droppedUngrounded: Math.max(0, (extractedGlossary?.length || 0) - glossary.length),
+    usage,
+    diag: _diag || null,
+  });
 
-  // 4. 寫入快取（只快取有內容的術語表；空結果不快取，讓下次重試有機會成功）
-  if (glossary.length > 0) {
+  // 4. 成功但无术语的文章也缓存空数组，避免每次翻译重复支付提取请求；
+  // 有诊断错误的空结果不缓存，保留下次重试机会。
+  if (glossary.length > 0 || !_diag) {
     await cache.setGlossary(inputHash, glossary);
   }
 
@@ -1302,12 +1583,33 @@ async function handleExtractGlossary(payload, sender) {
 // ─── 快捷鍵 ────────────────────────────────────────────────
 // v1.4.12: 三個 preset 快捷鍵（Alt+A/S/D 預設，可在 chrome://extensions/shortcuts 改）。
 // 每個對應 translatePresets[slot-1]，由 content.js 依 preset.engine/model 派送。
+async function dispatchWholePageTranslationIntent(tabId, slot) {
+  const aggregate = await refreshTabFrameTranslationStates(tabId);
+  const shouldStop = aggregate.translated || aggregate.translating;
+
+  // Reset the cost budget once per tab-level action. Every frame then receives
+  // the same explicit intent; mixed top/child state must never make one frame
+  // restore while another interprets the same shortcut as a new paid request.
+  await resetTabTranslationSession(tabId, { clearCoverage: false });
+  const message = shouldStop
+    ? { type: 'RESTORE' }
+    : { type: 'TRANSLATE', payload: { slot } };
+  await browser.tabs.sendMessage(tabId, message);
+  return { intent: shouldStop ? 'stop' : 'translate', slot };
+}
+
 browser.commands.onCommand.addListener(async (command) => {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) return;
 
   if (command === 'open-quick-translate') {
-    browser.tabs.sendMessage(tab.id, { type: 'OPEN_QUICK_TRANSLATION' }).catch(() => {});
+    // The quick-translation panel is a single tab-level UI. With all-frame
+    // content scripts an unscoped message would open one panel per frame.
+    browser.tabs.sendMessage(
+      tab.id,
+      { type: 'OPEN_QUICK_TRANSLATION' },
+      { frameId: 0 },
+    ).catch(() => {});
     return;
   }
 
@@ -1319,7 +1621,7 @@ browser.commands.onCommand.addListener(async (command) => {
   //   "Could not establish connection. Receiving end does not exist."
   // 這是預期情境（使用者可能不小心按到快捷鍵),靜默吞掉即可,不讓它冒成
   // uncaught promise rejection 污染 background.js 的錯誤面板。
-  browser.tabs.sendMessage(tab.id, { type: 'TRANSLATE_PRESET', payload: { slot } }).catch(() => {});
+  await dispatchWholePageTranslationIntent(tab.id, slot).catch(() => {});
 });
 
 // ─── 右键菜单 ─────────────────────────────────────────────
@@ -1387,13 +1689,17 @@ browser.storage.onChanged.addListener((changes, area) => {
 });
 
 if (browser.contextMenus?.onClicked) {
-  browser.contextMenus.onClicked.addListener((info, tab) => {
+  browser.contextMenus.onClicked.addListener(async (info, tab) => {
     if (!tab?.id) return;
     if (info.menuItemId === CONTEXT_MENU_SELECTION_TRANSLATE_ID) {
-      browser.tabs.sendMessage(tab.id, {
-        type: 'OPEN_SELECTION_TRANSLATION',
-        payload: { text: info.selectionText || '' },
-      }).catch((err) => {
+      browser.tabs.sendMessage(
+        tab.id,
+        {
+          type: 'OPEN_SELECTION_TRANSLATION',
+          payload: { text: info.selectionText || '' },
+        },
+        { frameId: Number.isInteger(info.frameId) ? info.frameId : 0 },
+      ).catch((err) => {
         debugLog('warn', 'system', 'selection translate failed', {
           tabId: tab.id,
           url: tab.url,
@@ -1403,10 +1709,7 @@ if (browser.contextMenus?.onClicked) {
       return;
     }
     if (info.menuItemId !== CONTEXT_MENU_TRANSLATE_ID) return;
-    browser.tabs.sendMessage(tab.id, {
-      type: 'TRANSLATE_PRESET',
-      payload: { slot: 2 },
-    }).catch((err) => {
+    await dispatchWholePageTranslationIntent(tab.id, 2).catch((err) => {
       debugLog('warn', 'system', 'context menu translate failed', {
         tabId: tab.id,
         url: tab.url,

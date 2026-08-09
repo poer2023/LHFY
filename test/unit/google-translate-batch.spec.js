@@ -16,6 +16,7 @@ const SEP = '\n\u2063\u2063\u2063\n';
 
 // fetch 呼叫紀錄，每測試清空
 let fetchCalls = [];
+let responseMode = 'normal';
 
 globalThis.fetch = async (url) => {
   fetchCalls.push(url);
@@ -26,7 +27,12 @@ globalThis.fetch = async (url) => {
   const sourceParts = q.split(SEP);
 
   // 假譯文：每段固定為「[ZH] <原文>」，再以 SEP 串成單一字串模擬 Google 的回傳
-  const translatedJoined = sourceParts.map(s => `[ZH] ${s}`).join(SEP);
+  let translatedJoined = sourceParts.map(s => `[ZH] ${s}`).join(SEP);
+  if (responseMode === 'drop-batch-separator' && sourceParts.length > 1) {
+    translatedJoined = `[ZH] ${sourceParts.join(' / ')}`;
+  } else if (responseMode === 'empty') {
+    translatedJoined = '';
+  }
 
   // Google Translate 回應格式：[[[chunk, source, ...], ...], ...]
   // _fetchTranslate 取 data[0] 中所有陣列的第一個欄位串接
@@ -41,6 +47,7 @@ const { translateGoogleBatch } = await import('../../shinkansen/lib/google-trans
 
 test.beforeEach(() => {
   fetchCalls = [];
+  responseMode = 'normal';
 });
 
 test('translateGoogleBatch: 3 段文字 → 1 次 fetch → 拆回 3 段譯文', async () => {
@@ -92,6 +99,27 @@ test('translateGoogleBatch: 索引保留正確（多批次 result 依 idx 寫回
   expect(translations[1].startsWith('[ZH] B')).toBe(true);
   expect(translations[2].startsWith('[ZH] C')).toBe(true);
   expect(translations[3].startsWith('[ZH] D')).toBe(true);
+});
+
+test('translateGoogleBatch: 批次分隔符丢失 → 逐段回退并保持对齐', async () => {
+  responseMode = 'drop-batch-separator';
+  const inputs = ['First', 'Second', 'Third'];
+
+  const { translations } = await translateGoogleBatch(inputs);
+
+  // 1 次批次请求 + 3 次逐段回退。
+  expect(fetchCalls).toHaveLength(4);
+  expect(translations).toEqual(['[ZH] First', '[ZH] Second', '[ZH] Third']);
+});
+
+test('translateGoogleBatch: 逐段回退仍返回空内容 → 报错而不是回填原文', async () => {
+  responseMode = 'empty';
+
+  const err = await translateGoogleBatch(['First', 'Second']).catch(error => error);
+
+  expect(err).toBeInstanceOf(Error);
+  expect(err.message).toContain('逐段回退');
+  expect(fetchCalls.length).toBeGreaterThanOrEqual(2);
 });
 
 // SANITY check（手動驗證紀錄，已在 Claude Code 端跑過）：

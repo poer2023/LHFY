@@ -4,6 +4,7 @@
 
 import { debugLog } from './logger.js';
 import { DEFAULT_UNITS_PER_BATCH, DEFAULT_CHARS_PER_BATCH } from './constants.js';
+import { parseSequencedTranslation } from './segment-protocol.js';
 
 export const DELIMITER = '\n<<<SHINKANSEN_SEP>>>\n';
 // v0.37 起改為「段數 + 字元預算」雙門檻（雙重保險層 — content.js 已先打包過）
@@ -363,8 +364,13 @@ export function buildEffectiveSystemInstruction(baseSystem, texts, joined, gloss
   // 佔位符保留規則
   if (joined.indexOf('\u27E6') !== -1) {
     parts.push(
+      '额外规则（极重要，处理占位符标记）:\n⟦N⟧…⟦/N⟧ 与 ⟦*N⟧ 是 DOM 结构标记。输出中的标记 token、半角 ASCII 编号、嵌套关系和出现顺序必须与输入完全一致，不得新增、删除、改写或全角化。配对标记内部文字照常翻译；自闭合标记代表不可翻译区块，只原样保留标记。'
+    );
+    /* v1.0.1 旧版长示例保留在源码注释中，避免继续作为每批 prompt 重复计费。
+    parts.push(
       '额外规则（极重要，处理占位符标记）:\n输入中可能含有两种占位符标记，都是用来保留原文结构，必须原样保留、不可翻译、不可省略、不可改写、不可新增、不可重排。占位符里的数字、斜线、星号 **必须是半角 ASCII 字符**（0-9、/、*），绝对不可改成全角（０-９、／、＊），否则程序无法配对会整段崩坏。\n\n（A）配对型 ⟦数字⟧…⟦/数字⟧（例如 ⟦0⟧Tokugawa Ieyasu⟦/0⟧)：\n- 把标记视为透明外壳。外壳“内部”的文字跟外壳“外部”的文字一样，全部都要翻译成简体中文。\n- ⟦数字⟧ 与 ⟦/数字⟧ 两个标记本身原样保留，数字不变。\n- **配对型可以嵌套**（例如 ⟦0⟧may incorporate text from a ⟦1⟧large language model⟦/1⟧, which is ...⟦/0⟧）。嵌套代表原文是 `<b>text <a>link</a> more text</b>` 这类嵌套结构。翻译时必须**同时**保留外层与内层两组标记、不可扁平化成单层、不可交换顺序、不可遗漏任何一层。外层与内层的内部文字全部要翻成简体中文。\n\n（B）自闭合 ⟦*数字⟧（例如 ⟦*5⟧)：\n- 这是“原子保留”位置记号，代表原文里有一段不可翻译的小区块（例如维基百科脚注参照 [2])。\n- 整个 ⟦*数字⟧ token 原样保留，不可拆开、不可翻译、不可省略，数字不变。\n- 它的位置代表那段内容应该插在译文的哪里。\n\n具体示例 1（单层）：\n输入： ⟦0⟧Tokugawa Ieyasu⟦/0⟧ won the ⟦1⟧Battle of Sekigahara⟦/1⟧ in 1600.⟦*2⟧\n正确输出： ⟦0⟧德川家康⟦/0⟧于 1600 年赢得⟦1⟧关原之战⟦/1⟧。⟦*2⟧\n错误输出 1： ⟦0⟧Tokugawa Ieyasu⟦/0⟧于 1600 年赢得⟦1⟧Battle of Sekigahara⟦/1⟧。⟦*2⟧（配对型内部英文没翻）\n错误输出 2： ⟦0⟧德川家康⟦/0⟧于 1600 年赢得⟦1⟧关原之战⟦/1⟧。[2]（自闭合 ⟦*2⟧ 被擅自还原成 [2])\n\n具体示例 2（嵌套）：\n输入： This article ⟦0⟧may incorporate text from a ⟦1⟧large language model⟦/1⟧, which is ⟦2⟧prohibited in Wikipedia articles⟦/2⟧⟦/0⟧.\n正确输出： 本条目⟦0⟧可能包含来自⟦1⟧大型语言模型⟦/1⟧的文字，这在⟦2⟧维基百科条目中是被禁止的⟦/2⟧⟦/0⟧。\n错误输出 3： 本条目可能包含来自⟦1⟧大型语言模型⟦/1⟧的文字，这在⟦2⟧维基百科条目中是被禁止的⟦/2⟧。（外层 ⟦0⟧…⟦/0⟧ 被扁平化丢掉）'
     );
+    */
   }
 
   // 自動擷取術語對照表
@@ -513,7 +519,9 @@ async function translateChunk(texts, settings, glossary, fixedGlossary) {
   // 模型拒絕回應、promptFeedback.blockReason 不為空等情況）。
   const candidate = json?.candidates?.[0];
   const finishReason = candidate?.finishReason || 'unknown';
-  const text = candidate?.content?.parts?.[0]?.text || '';
+  const text = Array.isArray(candidate?.content?.parts)
+    ? candidate.content.parts.map(part => typeof part?.text === 'string' ? part.text : '').join('')
+    : '';
 
   // 檢查 promptFeedback（整個 prompt 被擋的情況，candidates 會是空陣列）
   const blockReason = json?.promptFeedback?.blockReason;
@@ -522,28 +530,35 @@ async function translateChunk(texts, settings, glossary, fixedGlossary) {
     throw new Error(`Gemini 拒绝处理此请求（promptFeedback.blockReason: ${blockReason}）。可能是安全过滤器误判，请尝试缩短段落或调整内容。`);
   }
 
-  // 檢查 candidates 為空或無文字輸出
-  if (!candidate || !text) {
+  // candidates 為空時，先給出結構層級的可讀錯誤。
+  if (!candidate) {
     await debugLog('error', 'api', 'gemini empty candidates', {
       elapsed: ms, finishReason,
       candidatesLength: json?.candidates?.length || 0,
       promptFeedback: json?.promptFeedback,
     });
-    // 根據 finishReason 給出更有意義的錯誤訊息
-    const reasonMessages = {
-      SAFETY: '内容被 Gemini 安全过滤器拦下。可能是原文含有敏感内容，请尝试跳过此段落。',
-      RECITATION: 'Gemini 检测到输出与已知作品高度重复（recitation filter），请尝试缩短段落。',
-      MAX_TOKENS: '输出超过 maxOutputTokens 上限。请到设置页提高上限，或减少每批段落数。',
-      OTHER: 'Gemini 返回空内容（finishReason: OTHER），原因不明。请稍后重试。',
-    };
-    const friendlyMsg = reasonMessages[finishReason]
-      || `Gemini 返回空内容（finishReason: ${finishReason}）。`;
-    throw new Error(friendlyMsg);
+    throw new Error('Gemini 返回空 candidates，无法确认翻译是否完整。');
   }
 
-  // finishReason 異常警告（有文字但不是正常結束）
-  if (finishReason && finishReason !== 'STOP' && finishReason !== 'unknown') {
-    await debugLog('warn', 'api', 'gemini unusual finishReason', { finishReason, elapsed: ms, textLength: text.length });
+  // 有文字也不能掩蓋截斷或安全過濾。只接受明確 STOP；否則若把部分
+  // 輸出注入並寫入快取，後續會一直命中不完整譯文。
+  if (finishReason !== 'STOP') {
+    await debugLog('error', 'api', 'gemini incomplete response rejected', {
+      finishReason, elapsed: ms, textLength: text.length,
+    });
+    const reasonMessages = {
+      SAFETY: '内容被 Gemini 安全过滤器拦下，已拒绝使用可能不完整的译文。',
+      RECITATION: 'Gemini 的 recitation filter 中止了输出，已拒绝使用不完整译文。',
+      MAX_TOKENS: 'Gemini 输出达到 maxOutputTokens 上限并被截断，已拒绝使用不完整译文。请提高上限或减小批次。',
+      OTHER: 'Gemini 未正常完成输出（finishReason: OTHER），已拒绝使用该译文。',
+    };
+    throw new Error(reasonMessages[finishReason]
+      || `Gemini 未正常完成输出（finishReason: ${finishReason}），已拒绝使用可能不完整的译文。`);
+  }
+
+  if (!text) {
+    await debugLog('error', 'api', 'gemini empty response text', { elapsed: ms, finishReason });
+    throw new Error('Gemini 正常结束但返回空内容，已拒绝使用该译文。');
   }
 
   const meta = json?.usageMetadata || {};
@@ -563,17 +578,15 @@ async function translateChunk(texts, settings, glossary, fixedGlossary) {
     finishReason,
   });
 
-  // v0.89: split 後移除序號標記 «N»（若有）
-  const SEQ_MARKER_RE = /^«\d+»\s*/;
-  const parts = text.split(DELIMITER).map(s => s.trim().replace(SEQ_MARKER_RE, ''));
-  // 若回傳段數不符，且本批不只一段，則 fallback 改為逐段單獨翻譯，確保對齊
-  if (parts.length !== texts.length) {
-    await debugLog('warn', 'api', 'segment count mismatch — fallback to per-segment', {
-      expected: texts.length, got: parts.length, elapsed: ms,
+  const parsed = parseSequencedTranslation(text, texts.length, DELIMITER);
+  // 多段協定任何不完整/歧義都 fallback。若只是 delimiter 被模型丟掉、但
+  // «N» 完整，parser 會直接恢復，不浪費逐段重發的 tokens。
+  if (!parsed.ok) {
+    await debugLog('warn', 'api', 'segment protocol invalid — fallback to per-segment', {
+      expected: texts.length, reason: parsed.reason, details: parsed, elapsed: ms,
     });
     if (texts.length === 1) {
-      // 單段模式：直接回傳整個 text(LLM 可能多吐了分隔符）
-      return { parts: [text.trim()], usage: chunkUsage };
+      throw new Error(`Gemini 单段响应无效（${parsed.reason}）。`);
     }
     // 逐段 fallback：每段都會真的再打一次 API，需累加 usage
     // 注意：此時原本這一批的 chunkUsage 已經付過錢了，但結果沒法對齊要丟掉，
@@ -593,5 +606,12 @@ async function translateChunk(texts, settings, glossary, fixedGlossary) {
     await debugLog('warn', 'api', 'fallback complete', { segments: texts.length, fallbackElapsed: Date.now() - tFallback0, originalElapsed: ms });
     return { parts: aligned, usage: aggUsage, hadMismatch: true };
   }
-  return { parts, usage: chunkUsage, hadMismatch: false };
+  if (parsed.reordered || parsed.recoveredDelimiter) {
+    await debugLog('info', 'api', 'segment protocol recovered', {
+      reordered: parsed.reordered,
+      recoveredDelimiter: parsed.recoveredDelimiter,
+      segments: texts.length,
+    });
+  }
+  return { parts: parsed.parts, usage: chunkUsage, hadMismatch: false };
 }

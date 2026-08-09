@@ -46,7 +46,23 @@ describe('v1.1.2+v1.1.4: 白名單自動翻譯', () => {
 
     const chromeMock = {
       runtime: {
-        sendMessage: jest.fn().mockImplementation(() => Promise.resolve({})),
+        sendMessage: jest.fn().mockImplementation((message) => {
+          if (message?.type === 'GET_TAB_AUTO_TRANSLATE_STATE') {
+            const hostname = new URL(url).hostname;
+            const matches = (storageData.domainRules?.whitelist || []).some(pattern => {
+              if (pattern.startsWith('*.')) {
+                const root = pattern.slice(2);
+                return hostname === root || hostname.endsWith(`.${root}`);
+              }
+              return hostname === pattern;
+            });
+            return Promise.resolve({
+              ok: true,
+              shouldTranslate: !!storageData.autoTranslate && matches,
+            });
+          }
+          return Promise.resolve({});
+        }),
         getManifest: jest.fn().mockReturnValue({ version: '1.1.8' }),
         onMessage: { addListener: jest.fn() },
       },

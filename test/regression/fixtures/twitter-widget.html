@@ -11,15 +11,15 @@
     結構特徵 (這才是要鎖死的通則,不是 X/Twitter 站):
       一個 block 容器內含 button 或 role="button",且 innerText 短於 300 字。
       這類「卡片式互動 widget」(Follow / Subscribe / Add 等) 的內容結構通常
-      是片段化的標籤,送進 LLM 翻譯會把整張卡的版面壓扁,得不償失。
-      walker 應該整塊跳過 (FILTER_REJECT) + 計入 skipStats.interactiveWidget。
+      是片段化的標籤。walker 不翻整張卡，但必须继续下钻，逐个收集安全
+      文本叶和按钮标签，以保留结构并避免漏译。
 
       v0.39 之前的 bug:UserCell 整張被當段落送 LLM,翻完內部 inline 結構
       被壓扁,Follow 按鈕跑版。
 
     斷言:
       - skipStats.interactiveWidget >= 1
-      - widget 容器與其內部 block 都不出現在 units 裡 (不該被翻)
+      - widget 容器本身不作为 unit，内部安全叶和按钮作为独立 unit
       - 同頁正常段落 (control article) 仍會被收 (證明只跳 widget,不跳全頁)
   -->
   <article>

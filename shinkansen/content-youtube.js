@@ -232,6 +232,7 @@
     staleSkipCount:          0,    // v1.2.45: API 完成時 video 已超過 window end 的次數（追趕跳位）
     captionMapCoverageUpToMs: 0,   // v1.2.46: 實際翻過最遠的位置（僅供 debug 顯示）
     translatedWindows:    new Set(), // v1.2.48: 精確記錄已翻視窗的 windowStartMs 集合
+    windowRetryCounts:    new Map(), // 失败窗口最多自动重试两次，避免永久保持原文
     onTheFlyTotal:            0,   // 本 session 累計落入 on-the-fly 的字幕條數
     firstBatchSize:           8,   // v1.2.50: 最近一次視窗實際使用的首批大小（debug 用）
     lastLeadMs:               0,   // v1.2.50: 最近一次視窗起點距影片位置的 ms（負數=緊急）
@@ -274,7 +275,6 @@
   function parseJson3(text) {
     const json = JSON.parse(text);
     const segments = [];
-    const seen = new Set();
     let groupCounter = 0;
     for (const ev of (json.events || [])) {
       if (!ev.segs) continue;
@@ -285,8 +285,6 @@
       const lines = full.split('\n').map(l => l.trim()).filter(Boolean);
       const groupId = lines.length > 1 ? groupCounter++ : null;
       for (const line of lines) {
-        if (seen.has(line)) continue;
-        seen.add(line);
         segments.push({ text: line, normText: normText(line), startMs: ev.tStartMs || 0, groupId });
       }
     }
@@ -299,11 +297,9 @@
     const doc = new DOMParser().parseFromString(text, 'text/xml');
     const els = doc.querySelectorAll('text, p');
     const segments = [];
-    const seen = new Set();
     for (const el of els) {
       const t = el.textContent.replace(/\n/g, ' ').replace(/\s+/g, ' ').trim();
-      if (!t || seen.has(t)) continue;
-      seen.add(t);
+      if (!t) continue;
       const begin = el.getAttribute('begin') || '0';
       const startMs = begin.includes(':') ? parseTimeToMs(begin) : parseInt(begin, 10) || 0;
       segments.push({ text: t, normText: normText(t), startMs });
@@ -430,6 +426,7 @@
 
     // v1.3.5: try-finally 確保 translatingWindows.delete 無論如何都會執行
     // （涵蓋：正常完成、!YT.active 提前 return、catch 繼續後到達 finally）
+    let windowSucceeded = true;
     try {
 
     // v1.2.48: 若此視窗已確實翻過（Set 精確記錄），直接推進不送 API。
@@ -530,10 +527,13 @@
             const elapsed = Date.now() - _t0;
             _batchApiMs[b] = elapsed;
             if (!res?.ok) throw new Error(res?.error || '翻译失败');
+            if (!Array.isArray(res.result) || res.result.length !== batchUnits.length || res.result.some(item => !item)) {
+              throw new Error(`字幕返回段数异常：预期 ${batchUnits.length}，实际 ${Array.isArray(res.result) ? res.result.length : 0}`);
+            }
             _logWindowUsage(batchUnits.length, res.usage);
             for (let j = 0; j < batchUnits.length; j++) {
               const unit     = batchUnits[j];
-              const rawTrans = res.result[j] || unit.text;
+              const rawTrans = res.result[j];
               if (unit.keys.length === 1) {
                 YT.captionMap.set(unit.keys[0], rawTrans);
               } else {
@@ -569,9 +569,24 @@
         // v1.3.5: 所有批次完成，將局部計時陣列同步至共用狀態供 debug 面板讀取
         YT.batchApiMs = _batchApiMs;
       } catch (err) {
+        windowSucceeded = false;
         SK.sendLog('error', 'youtube', 'window translation failed', { error: err.message });
       }
     }
+
+    if (!windowSucceeded) {
+      const retryCount = (YT.windowRetryCounts.get(windowStartMs) || 0) + 1;
+      YT.windowRetryCounts.set(windowStartMs, retryCount);
+      if (YT.active && retryCount <= 2) {
+        const retryDelayMs = 800 * Math.pow(2, retryCount - 1);
+        SK.sendLog('warn', 'youtube', 'retrying failed subtitle window', { windowStartMs, retryCount, retryDelayMs });
+        setTimeout(() => {
+          if (YT.active && !YT.translatedWindows.has(windowStartMs)) translateWindowFrom(windowStartMs);
+        }, retryDelayMs);
+      }
+      return;
+    }
+    YT.windowRetryCounts.delete(windowStartMs);
 
     // v1.2.46/v1.2.48: 記錄此視窗已翻完
     YT.captionMapCoverageUpToMs = Math.max(YT.captionMapCoverageUpToMs, windowEndMs);
@@ -725,9 +740,10 @@
 
   // ─── MutationObserver：即時替換字幕 ──────────────────────
 
-  // 判斷字串是否已含中日韓字元（表示已翻譯完成）
-  // 用途：el.textContent 賦值會觸發 characterData mutation，若不跳過中文譯文會形成迴圈
-  const RE_CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/;
+  // 精确记录本扩展写入的文本。不能用“含中日韩字符”判断已翻译，否则日文、
+  // 韩文、繁中或混合语言原字幕会被误判并永久跳过；YouTube 复用 DOM 节点时也
+  // 只在当前文本仍等于我们上次写入值时跳过。
+  const translatedCaptionText = new WeakMap();
 
 
   // ─── 字幕行展開（防止長譯文折行 + 維持置中）──────────────────────
@@ -766,8 +782,9 @@
     if (!SK.YT.active) return;
     const original = el.textContent.trim();
     if (!original) return;
-    // 已含中日韓字元 → 這是我們設置的譯文被 characterData mutation 觸發回呼，直接跳過
-    if (RE_CJK.test(original)) return;
+    const lastWritten = translatedCaptionText.get(el);
+    if (lastWritten === original) return;
+    if (lastWritten !== undefined) translatedCaptionText.delete(el);
     const key = normText(original);
 
     // 快取命中 → 瞬間替換
@@ -789,6 +806,7 @@
         // 修正：seek 後 _firstCacheHitLogged 已為 true，但 showCaptionStatus 可能已再次顯示，
         // 只靠 !_firstCacheHitLogged gate 會導致新顯示的提示永遠不被移除。
         if (cached) hideCaptionStatus();
+        translatedCaptionText.set(el, cached);
         el.textContent = cached;
         // 同步展開字幕框（不用 rAF——新版 expandCaptionLine 純設 style，不需量測 layout；
         // 若用 rAF，瀏覽器會先 paint 出「中文 + 舊 315px 容器」再展開，造成一幀閃爍）
@@ -965,6 +983,7 @@
     YT.active             = false;
     YT.translatingWindows = new Set();  // v1.2.54
     YT.translatedWindows  = new Set();  // v1.3.5: 補齊（原僅在 translateYouTubeSubtitles 重置）
+    YT.windowRetryCounts  = new Map();
     YT.translatedUpToMs   = 0;
     YT.rawSegments        = [];         // v1.3.5: 補齊（原僅在 yt-navigate-finish 重置）
     YT.captionMap         = new Map();
@@ -1002,6 +1021,7 @@
     YT.staleSkipCount            = 0;    // v1.2.45
     YT.captionMapCoverageUpToMs  = 0;    // v1.2.46
     YT.translatedWindows         = new Set(); // v1.2.48
+    YT.windowRetryCounts         = new Map();
     YT.translatingWindows        = new Set(); // v1.2.54
     YT.onTheFlyTotal             = 0;
     YT.firstBatchSize            = 8;         // v1.2.50
@@ -1076,6 +1096,7 @@
     YT.pendingQueue       = new Map();      // v1.3.5: 確保清理 on-the-fly 佇列
     YT.translatedUpToMs   = 0;
     YT.translatedWindows  = new Set();      // v1.3.5: 明確重置（原在 translateYouTubeSubtitles 重置）
+    YT.windowRetryCounts  = new Map();
     YT.translatingWindows = new Set();      // v1.3.5: 防止 SPA nav 期間的殘留視窗阻塞
     YT.config             = null;
     YT.videoId            = getVideoIdFromUrl();
