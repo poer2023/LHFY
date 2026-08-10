@@ -114,4 +114,40 @@ describe('UI accessibility contracts', () => {
 
     dom.window.close();
   });
+
+  test('popup coverage uses the current DOM generation instead of historical successes', () => {
+    const source = read('shinkansen/popup/popup.js');
+    const start = source.indexOf('function renderCoverage(stats)');
+    const end = source.indexOf('\nfunction normalizeWhitelist', start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+
+    const dom = new JSDOM(read('shinkansen/popup/popup.html'), {
+      runScripts: 'dangerously',
+      pretendToBeVisual: true,
+    });
+    dom.window.eval(`
+      const $ = id => document.getElementById(id);
+      ${source.slice(start, end)}
+      window.__renderCoverage = renderCoverage;
+    `);
+
+    // A virtualized feed removed 100 historical successes and currently
+    // exposes one fresh untranslated card. The visible score must be 0/1,
+    // never 100/101 or 99%.
+    dom.window.__renderCoverage({
+      total: 100,
+      done: 100,
+      translatedEligible: 0,
+      residualEligible: 1,
+      failed: 0,
+      truncated: 0,
+      integrityWarnings: 0,
+      inaccessibleFrameCount: 0,
+    });
+    expect(dom.window.document.getElementById('coverage-value').textContent)
+      .toBe('0 / 1 段 · 0%');
+
+    dom.window.close();
+  });
 });

@@ -146,6 +146,82 @@ describe('SPA dynamic translation coverage observer', () => {
     expect(SK.getUnitText(calls[1][0])).toBe('Send');
   });
 
+  test('guard queues a property-only button value update that emits no attribute mutation', async () => {
+    const SK = prepareObserver(
+      '<!doctype html><html><body><input id="action" type="button" value="Open menu"></body></html>',
+    );
+    SK.isVisible = () => true;
+    const input = env.document.getElementById('action');
+    expect(SK.injectTranslation(
+      { kind: 'attribute', el: input, attribute: 'value' },
+      '打开菜单',
+      [],
+      'Open menu',
+    )).toMatchObject({ applied: true });
+    let liveValue = input.value;
+    Object.defineProperty(input, 'value', {
+      configurable: true,
+      get: () => liveValue,
+      set: value => { liveValue = value; },
+    });
+
+    const calls = [];
+    SK.collectParagraphs = () => input.value === 'New action'
+      ? [{ kind: 'attribute', el: input, attribute: 'value' }]
+      : [];
+    successfulTranslator(SK, calls);
+    SK.startSpaObserver();
+
+    await new Promise(resolve => setTimeout(resolve, 20));
+    calls.length = 0;
+    input.value = 'New action';
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(calls).toHaveLength(0);
+    expect(SK.testRunContentGuard()).toBe(0);
+
+    expect(await waitForCondition(() => calls.length === 1, { timeout: 500, interval: 5 })).toBe(true);
+    expect(SK.getUnitText(calls[0][0])).toBe('New action');
+  });
+
+  test.each([
+    ['an original value attribute', ' value="Open menu"', true, 'Open menu'],
+    ['no original value attribute', '', false, null],
+  ])('property-only value generations restore %s without retaining an old translation',
+    (_label, valueMarkup, expectedHadAttribute, expectedAttributeValue) => {
+      const SK = prepareObserver(
+        `<!doctype html><html><body><input id="action" type="button"${valueMarkup}></body></html>`,
+      );
+      const input = env.document.getElementById('action');
+      let liveValue = 'Open menu';
+      Object.defineProperty(input, 'value', {
+        configurable: true,
+        get: () => liveValue,
+        set: value => { liveValue = value; },
+      });
+
+      expect(SK.injectTranslation(
+        { kind: 'attribute', el: input, attribute: 'value' },
+        '打开菜单',
+        [],
+        'Open menu',
+      )).toMatchObject({ applied: true });
+      input.value = 'New action';
+      expect(input.getAttribute('value')).toBe('打开菜单');
+      expect(input.value).toBe('New action');
+
+      expect(SK.injectTranslation(
+        { kind: 'attribute', el: input, attribute: 'value' },
+        '新操作',
+        [],
+        'New action',
+      )).toMatchObject({ applied: true });
+      expect(SK.restoreAttributeTranslations()).toBe(1);
+
+      expect(input.hasAttribute('value')).toBe(expectedHadAttribute);
+      expect(input.getAttribute('value')).toBe(expectedAttributeValue);
+      expect(input.value).toBe('New action');
+    });
+
   test('observes an open shadow root supplied by collectTranslationRoots', async () => {
     const SK = prepareObserver();
     const calls = [];
@@ -190,8 +266,10 @@ describe('SPA dynamic translation coverage observer', () => {
     expect(calls.flat().map(unit => unit.el)).toEqual(units.map(unit => unit.el));
   });
 
-  test('failed units are not marked seen and can retry unchanged source text', async () => {
+  test('a failed unit automatically retries unchanged source and succeeds without another mutation', async () => {
     const SK = prepareObserver();
+    SK.SPA_OBSERVER_MAX_AUTOMATIC_RETRIES = 2;
+    SK.SPA_OBSERVER_RETRY_BASE_MS = 1;
     const root = env.document.getElementById('root');
     const el = env.document.createElement('p');
     el.textContent = 'Retry this text';
@@ -208,12 +286,46 @@ describe('SPA dynamic translation coverage observer', () => {
     SK.startSpaObserver();
 
     root.setAttribute('title', 'Go');
-    expect(await waitForCondition(() => attempt === 1, { timeout: 500, interval: 5 })).toBe(true);
-
-    root.setAttribute('title', 'Try again');
     expect(await waitForCondition(() => attempt === 2, { timeout: 500, interval: 5 })).toBe(true);
     expect(SK.translateDynamicUnits.mock.calls[0][0]).toEqual([unit]);
     expect(SK.translateDynamicUnits.mock.calls[1][0]).toEqual([unit]);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(SK.translateDynamicUnits).toHaveBeenCalledTimes(2);
+  });
+
+  test('continuous failure stops after the initial attempt plus two automatic retries', async () => {
+    const SK = prepareObserver();
+    SK.SPA_OBSERVER_MAX_AUTOMATIC_RETRIES = 2;
+    SK.SPA_OBSERVER_RETRY_BASE_MS = 1;
+    const root = env.document.getElementById('root');
+    const el = env.document.createElement('p');
+    el.textContent = 'Keep failing this text';
+    root.appendChild(el);
+    const unit = { kind: 'element', el };
+    SK.collectParagraphs = () => [unit];
+    SK.translateDynamicUnits = jest.fn(async units => ({
+      total: units.length,
+      done: 0,
+      failures: [{ start: 0, count: 1 }],
+    }));
+    SK.startSpaObserver();
+
+    root.setAttribute('title', 'Go');
+    expect(await waitForCondition(
+      () => SK.showToast.mock.calls.some(([kind, message]) =>
+        kind === 'error' && message.includes('新内容翻译部分失败')
+      ),
+      { timeout: 500, interval: 5 },
+    )).toBe(true);
+
+    expect(SK.translateDynamicUnits).toHaveBeenCalledTimes(3);
+    expect(SK.translateDynamicUnits.mock.calls.map(([units]) => units)).toEqual([
+      [unit],
+      [unit],
+      [unit],
+    ]);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(SK.translateDynamicUnits).toHaveBeenCalledTimes(3);
   });
 
   test('extension injection and attribute guard writes stay outside the observer loop', async () => {
@@ -309,6 +421,54 @@ describe('SPA dynamic translation coverage observer', () => {
     expect(category.hasAttribute('data-shinkansen-translated')).toBe(false);
   });
 
+  test('guard never blesses a short English suffix appended to a long translation', () => {
+    const SK = prepareObserver(
+      '<!doctype html><html><body>' +
+        '<p id="card">A long original card description for every account.</p>' +
+        '<button id="menu" aria-label="Open the complete account settings menu"></button>' +
+      '</body></html>',
+    );
+    SK.isVisible = () => true;
+    const card = env.document.getElementById('card');
+    const menu = env.document.getElementById('menu');
+
+    expect(SK.injectTranslation(
+      { kind: 'element', el: card },
+      '这是面向每一个账户展示的一段很长的中文卡片说明。',
+      [],
+      card.textContent,
+    )).toMatchObject({ applied: true });
+    expect(SK.injectTranslation(
+      { kind: 'attribute', el: menu, attribute: 'aria-label' },
+      '打开完整的账户设置菜单',
+      [],
+      menu.getAttribute('aria-label'),
+    )).toMatchObject({ applied: true });
+
+    const suffix = env.document.createElement('span');
+    suffix.textContent = 'New';
+    card.appendChild(suffix);
+    menu.setAttribute('aria-label', '打开完整的账户设置菜单 New');
+
+    expect(SK.auditTranslationCoverage().translatedEligible).toBe(1);
+    // Releasing a novel generation is not counted as a repair; the important
+    // contract is that the suffix remains visible and collectible.
+    expect(SK.testRunContentGuard()).toBe(0);
+    expect(card.hasAttribute('data-shinkansen-translated')).toBe(false);
+    expect(card.textContent).toContain('New');
+    expect(menu.getAttribute('aria-label')).toContain('New');
+    expect(SK.collectParagraphs().some(unit => SK.getUnitText(unit).includes('New'))).toBe(true);
+    expect(SK.auditTranslationCoverage().translatedEligible).toBe(1);
+
+    // Show Original restores the exact translated generation while preserving
+    // page-owned content appended after translation.
+    expect(SK.restoreElementTranslations()).toBe(1);
+    expect(SK.restoreAttributeTranslations()).toBe(0);
+    expect(card.textContent).toContain('A long original card description');
+    expect(card.textContent).toContain('New');
+    expect(menu.getAttribute('aria-label')).toContain('New');
+  });
+
   test('virtualized fragment Text node reuse is translated as a new source generation', async () => {
     const SK = prepareObserver(
       '<!doctype html><html><body><ul><li id="row">First virtual item<p></p></li></ul></body></html>',
@@ -353,6 +513,29 @@ describe('SPA dynamic translation coverage observer', () => {
     expect(calls[0][0].startNode).toBe(reusedTextNode);
     expect(SK.getUnitText(calls[0][0])).toBe('Second virtual item');
     expect(SK.STATE.translatedFragmentNodes.has(reusedTextNode)).toBe(false);
+  });
+
+  test('a virtual element cycling A to B to A translates every render generation', async () => {
+    const SK = prepareObserver(
+      '<!doctype html><html><body><p id="row">First virtual item</p></body></html>',
+    );
+    const row = env.document.getElementById('row');
+    const calls = [];
+    SK.collectParagraphs = () => [{ kind: 'element', el: row }];
+    successfulTranslator(SK, calls);
+    SK.startSpaObserver();
+    SK.scheduleSpaObserverRescan();
+
+    expect(await waitForCondition(() => calls.length === 1, { timeout: 500, interval: 5 })).toBe(true);
+    expect(SK.getUnitText(calls[0][0])).toBe('First virtual item');
+
+    row.textContent = 'Second virtual item';
+    expect(await waitForCondition(() => calls.length === 2, { timeout: 500, interval: 5 })).toBe(true);
+    expect(SK.getUnitText(calls[1][0])).toBe('Second virtual item');
+
+    row.textContent = 'First virtual item';
+    expect(await waitForCondition(() => calls.length === 3, { timeout: 500, interval: 5 })).toBe(true);
+    expect(SK.getUnitText(calls[2][0])).toBe('First virtual item');
   });
 
   test('SPA navigation safely restores persistent shell translations and preserves novel controls', async () => {

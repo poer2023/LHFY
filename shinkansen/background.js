@@ -423,7 +423,7 @@ function aggregateTabTranslationState(tabId) {
     const sumFields = [
       'total', 'attempted', 'done', 'failed', 'truncated',
       'integrityWarnings', 'cacheHits', 'dedupedSegments',
-      'residualEligible', 'shadowRootCount',
+      'translatedEligible', 'residualEligible', 'shadowRootCount',
     ];
     coverage = {};
     for (const field of sumFields) {

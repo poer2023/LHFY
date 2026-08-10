@@ -376,6 +376,18 @@
     return roots;
   };
 
+  SK.isTranslationUnitVisible = function isTranslationUnitVisible(unit) {
+    const el = unit?.el;
+    if (!el) return false;
+    // Native OPTION elements generally have no layout box of their own. Their
+    // visible surface is the containing SELECT, matching collector semantics.
+    if (unit.kind === 'attribute' && unit.attribute === 'textContent' && el.tagName === 'OPTION') {
+      const select = el.closest?.('select');
+      return select ? SK.isVisible(select) : SK.isVisible(el);
+    }
+    return SK.isVisible(el);
+  };
+
   function scopedQueryAll(root, selector) {
     if (!root?.querySelectorAll) return [];
     const matches = Array.from(root.querySelectorAll(selector));
@@ -383,6 +395,127 @@
       matches.unshift(root);
     }
     return matches;
+  }
+
+  function collectUnitTextNodes(unit) {
+    if (!unit || unit.kind === 'attribute') return [];
+    const nodes = [];
+    const addTextNodes = node => {
+      if (!node) return;
+      if (node.nodeType === Node.TEXT_NODE) {
+        if ((node.nodeValue || '').trim()) nodes.push(node);
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      const walker = node.ownerDocument.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      let textNode;
+      while ((textNode = walker.nextNode())) {
+        if ((textNode.nodeValue || '').trim()) nodes.push(textNode);
+      }
+    };
+
+    if (unit.kind !== 'fragment') {
+      addTextNodes(unit.el);
+      return nodes;
+    }
+
+    let node = unit.startNode;
+    while (node) {
+      addTextNodes(node);
+      if (node === unit.endNode) break;
+      node = node.nextSibling;
+    }
+    return nodes;
+  }
+
+  function isTextNodeCoveredByCurrentTranslation(textNode) {
+    let node = textNode;
+    while (node) {
+      // Fragment injection records the exact output node generation. This also
+      // covers Latin product names intentionally preserved inside a Chinese
+      // translation without hiding a later page-owned Text-node replacement.
+      if (SK.isCurrentTranslatedFragmentNode?.(node)) return true;
+      if (node.nodeType === Node.ELEMENT_NODE &&
+          node.hasAttribute?.('data-shinkansen-translated')) {
+        const translatedHTML = SK.STATE.translatedHTML.get(node);
+        if (translatedHTML !== undefined && node.innerHTML === translatedHTML) return true;
+      }
+      node = node.parentNode;
+    }
+    return false;
+  }
+
+  /**
+   * Enforce one owner per visible Text node. The collector has several safety
+   * paths (block element, fragment, short UI leaf); without a final ownership
+   * pass a parent element and a child fragment can both enter the same batch.
+   * The parent injects first, the child becomes stale, and a fully translated
+   * page is then reported below 100%.
+   */
+  function finalizeTranslationUnits(units, stats) {
+    const prepared = [];
+    let order = 0;
+    for (const unit of units) {
+      if (unit.kind === 'attribute') {
+        prepared.push({ unit, textNodes: [], order: order++ });
+        continue;
+      }
+      const textNodes = collectUnitTextNodes(unit);
+      const coveredTextNodes = textNodes.filter(isTextNodeCoveredByCurrentTranslation);
+      if (textNodes.length > 0 && coveredTextNodes.length === textNodes.length) {
+        if (stats) stats.currentTranslationCovered = (stats.currentTranslationCovered || 0) + 1;
+        continue;
+      }
+
+      if (coveredTextNodes.length > 0) {
+        const covered = new WeakSet(coveredTextNodes);
+        // A translated container can receive a new direct Text node or leaf
+        // without replacing its existing output. Translate only those novel
+        // Text nodes; re-sending the whole mixed container would rewrite the
+        // already translated generation and could replace interactive DOM.
+        for (const textNode of textNodes) {
+          if (covered.has(textNode)) continue;
+          if (!SK.isCandidateTextValue(textNode.nodeValue || '')) continue;
+          const parent = textNode.parentNode;
+          if (!parent || parent.nodeType !== Node.ELEMENT_NODE) continue;
+          prepared.push({
+            unit: {
+              kind: 'fragment',
+              el: parent,
+              startNode: textNode,
+              endNode: textNode,
+              ...(unit.translationContext ? { translationContext: unit.translationContext } : {}),
+            },
+            textNodes: [textNode],
+            order: order++,
+          });
+        }
+        if (stats) stats.partiallyTranslatedSplit = (stats.partiallyTranslatedSplit || 0) + 1;
+        continue;
+      }
+      prepared.push({ unit, textNodes, order: order++ });
+    }
+
+    // Prefer a unit that covers the full overlapping subtree. This prevents a
+    // short child unit from claiming one Text node first and causing a later
+    // parent unit (which also owns additional text) to be discarded wholesale.
+    const ranked = prepared
+      .filter(entry => entry.unit.kind !== 'attribute')
+      .sort((a, b) => b.textNodes.length - a.textNodes.length || a.order - b.order);
+    const ownedTextNodes = new WeakSet();
+    const selected = new Set();
+    for (const entry of ranked) {
+      if (entry.textNodes.some(node => ownedTextNodes.has(node))) {
+        if (stats) stats.overlappingUnitDeduped = (stats.overlappingUnitDeduped || 0) + 1;
+        continue;
+      }
+      for (const textNode of entry.textNodes) ownedTextNodes.add(textNode);
+      selected.add(entry);
+    }
+    return prepared
+      .filter(entry => entry.unit.kind === 'attribute' || selected.has(entry))
+      .sort((a, b) => a.order - b.order)
+      .map(entry => entry.unit);
   }
 
   // ─── collectParagraphs ────────────────────────────────
@@ -443,7 +576,8 @@
           if (stats) stats.hardExcludeTag = (stats.hardExcludeTag || 0) + 1;
           return NodeFilter.FILTER_REJECT;
         }
-        if (el.hasAttribute('data-shinkansen-translated')) {
+        if (el.hasAttribute('data-shinkansen-translated') &&
+            SK.STATE.translatedHTML.get(el) === el.innerHTML) {
           if (stats) stats.alreadyTranslated = (stats.alreadyTranslated || 0) + 1;
           return NodeFilter.FILTER_REJECT;
         }
@@ -567,6 +701,23 @@
         // a plain text-only TD remains a safe leaf itself.
         if (el.tagName === 'TD' && el.children.length > 0 && el.closest?.('[role="grid"]')) {
           if (stats) stats.gridCellContainer = (stats.gridCellContainer || 0) + 1;
+          return NodeFilter.FILTER_SKIP;
+        }
+        // A block that contains controls or other hard-excluded descendants
+        // cannot be injected as one clean-slate element: serializers omit the
+        // excluded subtree, so replacing the parent would delete the control.
+        // Extract only safe inline runs and keep walking so button labels and
+        // other safe descendants can be translated independently.
+        if (SK.HARD_EXCLUDE_SELECTOR && el.querySelector(SK.HARD_EXCLUDE_SELECTOR)) {
+          if (!fragmentExtracted.has(el)) {
+            fragmentExtracted.add(el);
+            const frags = extractInlineFragments(el);
+            for (const f of frags) {
+              results.push(f);
+              seen.add(f.startNode);
+              if (stats) stats.controlSafeFragment = (stats.controlSafeFragment || 0) + 1;
+            }
+          }
           return NodeFilter.FILTER_SKIP;
         }
         if (SK.containsBlockDescendant(el)) {
@@ -847,11 +998,7 @@
       // The control itself may legitimately be role=textbox; only an excluded
       // ancestor disqualifies its safe display attributes.
       if (el.parentElement && isInsideExcludedContainer(el.parentElement)) return;
-      if (attribute !== 'textContent' && !SK.isVisible(el)) return;
-      if (attribute === 'textContent') {
-        const select = el.closest?.('select');
-        if (select && !SK.isVisible(select)) return;
-      }
+      if (!SK.isTranslationUnitVisible({ kind: 'attribute', el, attribute })) return;
 
       const byElement = seenAttributes.get(el) || new Set();
       if (byElement.has(attribute)) return;
@@ -889,8 +1036,67 @@
       addAttributeUnit(option, 'textContent', 'optionTextUnit');
     });
 
-    return results;
+    return finalizeTranslationUnits(results, stats);
   };
+
+  function countCurrentTranslatedUnits() {
+    let translatedEligible = 0;
+    const countedElements = new WeakSet();
+
+    for (const [el, record] of Array.from(SK.STATE.translatedElementRecords || [])) {
+      const structurallyLive = record?.epoch === (SK.STATE.translationEpoch || 0) &&
+        el?.isConnected &&
+        Array.isArray(record.textNodes) &&
+        record.textNodes.length > 0 &&
+        record.textNodes.every(textNode => textNode?.isConnected);
+      const recordCurrent = structurallyLive && SK.isVisible(el) && record.textNodes.every(textNode =>
+        SK.isCurrentTranslatedFragmentNode?.(textNode)
+      );
+      if (recordCurrent) {
+        translatedEligible++;
+        countedElements.add(el);
+      } else if (!structurallyLive) {
+        // Keep a connected record whose Text node changed. The page may have
+        // replayed the exact source text; Content Guard needs that provenance
+        // to repair the node in place without cloning nested controls.
+        SK.STATE.translatedElementRecords.delete(el);
+      }
+    }
+
+    // Compatibility fallback for an exact element snapshot created before the
+    // fine-grained record was available. Avoid double-counting normal records.
+    for (const [el, translatedHTML] of SK.STATE.translatedHTML) {
+      if (countedElements.has(el)) continue;
+      if (!el?.isConnected || !SK.isVisible(el) || !el.hasAttribute?.('data-shinkansen-translated')) continue;
+      if (el.innerHTML === translatedHTML) translatedEligible++;
+    }
+
+    for (const [el, translatedValues] of SK.STATE.translatedAttributes) {
+      if (!el?.isConnected) continue;
+      for (const [attribute, translatedValue] of translatedValues) {
+        const unit = { kind: 'attribute', el, attribute };
+        if (SK.isTranslationUnitVisible(unit) &&
+            SK.getUnitText(unit) === String(translatedValue || '').trim()) {
+          translatedEligible++;
+        }
+      }
+    }
+
+    for (const record of Array.from(SK.STATE.translatedFragmentRecords || [])) {
+      const structurallyLive = record?.epoch === (SK.STATE.translationEpoch || 0) &&
+        record.parent?.isConnected &&
+        Array.isArray(record.textNodes) &&
+        record.textNodes.length > 0 &&
+        record.textNodes.every(textNode => textNode?.isConnected);
+      const current = structurallyLive && SK.isVisible(record.parent) && record.textNodes.every(textNode =>
+        SK.isCurrentTranslatedFragmentNode?.(textNode)
+      );
+      if (current) translatedEligible++;
+      else if (!structurallyLive) SK.STATE.translatedFragmentRecords.delete(record);
+    }
+
+    return translatedEligible;
+  }
 
   /** Lightweight per-frame audit. Background aggregates all injected frames. */
   SK.auditTranslationCoverage = function auditTranslationCoverage() {
@@ -911,7 +1117,14 @@
         }
       }
     }
-    return { residualEligible, shadowRootCount, frameCount, inaccessibleFrameCount };
+    const translatedEligible = countCurrentTranslatedUnits();
+    return {
+      translatedEligible,
+      residualEligible,
+      shadowRootCount,
+      frameCount,
+      inaccessibleFrameCount,
+    };
   };
 
   // ─── 術語表輸入萃取 ──────────────────────────────────

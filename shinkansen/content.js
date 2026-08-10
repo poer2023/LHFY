@@ -71,15 +71,36 @@
     STATE.dynamicAbortController = null;
     STATE.translationEpoch = (STATE.translationEpoch || 0) + 1;
     STATE.remainingUnitBudget = Infinity;
+    STATE.dynamicBudgetReservations = new WeakMap();
   }
 
   function startDynamicTranslationSession(remainingBudget) {
-    invalidateDynamicTranslationSession();
+    // Initial injection has already marked fragment nodes with the current
+    // epoch. Starting the follow-up observer must not advance that epoch or all
+    // freshly injected fragment provenance becomes stale before the first
+    // coverage audit. A new manual translation invalidates the old session
+    // before injection instead.
+    STATE.dynamicAbortController?.abort();
     STATE.dynamicAbortController = new AbortController();
+    STATE.dynamicBudgetReservations = new WeakMap();
     STATE.remainingUnitBudget = Number.isFinite(remainingBudget)
       ? Math.max(0, remainingBudget)
       : Infinity;
   }
+
+  function abortAndRestoreTranslationDom() {
+    STATE.dynamicAbortController?.abort();
+    STATE.dynamicAbortController = null;
+    SK.cancelRescan?.();
+    SK.stopSpaObserver?.();
+    const restoredElements = SK.restoreElementTranslations?.() || 0;
+    const restoredAttributes = SK.restoreAttributeTranslations?.() || 0;
+    STATE.translationEpoch = (STATE.translationEpoch || 0) + 1;
+    STATE.remainingUnitBudget = Infinity;
+    STATE.dynamicBudgetReservations = new WeakMap();
+    return { restoredElements, restoredAttributes };
+  }
+  SK.abortAndRestoreTranslationDom = abortAndRestoreTranslationDom;
 
   async function claimTabUnitBudget(requested, maxTotalUnits) {
     try {
@@ -118,6 +139,15 @@
     }).catch(() => null);
   }
   SK.reportFrameState = reportFrameState;
+
+  function refreshCurrentCoverage() {
+    const coverage = SK.auditTranslationCoverage?.();
+    if (coverage && STATE.lastTranslationStats) {
+      Object.assign(STATE.lastTranslationStats, coverage);
+    }
+    return coverage;
+  }
+  SK.refreshCurrentCoverage = refreshCurrentCoverage;
 
   // ─── v0.88: Debug Bridge ──────────────────────────────
   window.addEventListener('shinkansen-debug-request', (e) => {
@@ -291,7 +321,14 @@
 
   // ─── translateUnits ──────────────────────────────────
 
-  SK.translateUnits = async function translateUnits(units, { onProgress, glossary, signal, engine, modelOverride } = {}) {
+  SK.translateUnits = async function translateUnits(units, {
+    onProgress,
+    glossary,
+    signal,
+    engine,
+    modelOverride,
+    isSessionCurrent,
+  } = {}) {
     const total = units.length;
     // Capture the exact visible source before any concurrent API response can
     // arrive. React/SPA pages may replace the original nodes while translation
@@ -351,7 +388,7 @@
     SK.sendLog('info', 'translate', 'translateUnits start', { batches: jobs.length, total, maxConcurrent });
 
     await runWithConcurrency(jobs, maxConcurrent, async (job) => {
-      if (signal?.aborted) return;
+      if (signal?.aborted || (isSessionCurrent && !isSessionCurrent())) return;
       const batchIdx = jobs.indexOf(job);
       const t0 = Date.now();
       SK.sendLog('info', 'translate', `batch ${batchIdx + 1}/${jobs.length} start`, { units: job.texts.length, chars: job.chars });
@@ -376,11 +413,6 @@
         const apiCalls = job.texts.length - cacheHit;
         SK.sendLog('info', 'translate', `batch ${batchIdx + 1}/${jobs.length} done`, { elapsed, cacheHits: cacheHit, apiCalls });
         if (!response?.ok) throw new Error(response?.error || '未知错误');
-        if (signal?.aborted) return;
-        const translations = response.result;
-        if (!Array.isArray(translations) || translations.length !== job.texts.length) {
-          throw new Error(`返回段数异常：预期 ${job.texts.length}，实际 ${Array.isArray(translations) ? translations.length : 0}`);
-        }
         if (response.usage) {
           pageUsage.inputTokens += response.usage.inputTokens || 0;
           pageUsage.outputTokens += response.usage.outputTokens || 0;
@@ -395,6 +427,13 @@
         }
         if (response.rpdExceeded) rpdWarning = true;
         if (response.hadMismatch) hadAnyMismatch = true;
+        // A completed provider response may already be billable when the user
+        // cancels. Retain its usage, then skip every DOM write after abort.
+        if (signal?.aborted || (isSessionCurrent && !isSessionCurrent())) return;
+        const translations = response.result;
+        if (!Array.isArray(translations) || translations.length !== job.texts.length) {
+          throw new Error(`返回段数异常：预期 ${job.texts.length}，实际 ${Array.isArray(translations) ? translations.length : 0}`);
+        }
         let applied = 0;
         translations.forEach((tr, j) => {
           const injection = SK.injectTranslation(
@@ -427,6 +466,79 @@
     return { done, total, failures, pageUsage, rpdWarning, integrityWarnings };
   };
 
+  const PAGE_USAGE_SUM_FIELDS = [
+    'inputTokens', 'outputTokens', 'cachedTokens', 'costUSD',
+    'billedInputTokens', 'billedCostUSD', 'cacheHits', 'dedupedSegments',
+  ];
+
+  function mergePageUsage(totalUsage, attemptUsage) {
+    if (!attemptUsage) return totalUsage;
+    const merged = { ...(totalUsage || {}) };
+    for (const field of PAGE_USAGE_SUM_FIELDS) {
+      merged[field] = (Number(merged[field]) || 0) + (Number(attemptUsage[field]) || 0);
+    }
+    merged.engine = attemptUsage.engine || merged.engine || null;
+    merged.model = attemptUsage.model || merged.model || null;
+    return merged;
+  }
+
+  function waitForInitialRetry(delayMs, signal) {
+    return new Promise(resolve => {
+      const timer = setTimeout(resolve, delayMs);
+      if (!signal) return;
+      signal.addEventListener('abort', () => {
+        clearTimeout(timer);
+        resolve();
+      }, { once: true });
+    });
+  }
+
+  async function runInitialTranslationWithRetries(runAttempt, {
+    signal,
+    labelPrefix = '',
+  } = {}) {
+    let result = await runAttempt();
+    let attemptedUnits = Math.max(0, Number(result?.total) || 0);
+    let pageUsage = mergePageUsage(null, result?.pageUsage);
+    let totalChars = Math.max(0, Number(result?.chars) || 0);
+    let integrityWarnings = Math.max(0, Number(result?.integrityWarnings) || 0);
+    let rpdWarning = !!result?.rpdWarning;
+    let retryCount = 0;
+    const maxRetries = Math.max(0, Number(SK.SPA_OBSERVER_MAX_AUTOMATIC_RETRIES) || 0);
+    const retryBaseMs = Math.max(1, Number(SK.SPA_OBSERVER_RETRY_BASE_MS) || 750);
+
+    while (!signal?.aborted &&
+           (Number(result?.done) || 0) === 0 &&
+           Array.isArray(result?.failures) && result.failures.length > 0 &&
+           retryCount < maxRetries) {
+      retryCount++;
+      SK.showToast('loading', `${labelPrefix}首轮翻译暂时失败，正在重试 ${retryCount} / ${maxRetries}`, {
+        stopTimer: false,
+      });
+      await waitForInitialRetry(retryBaseMs * (2 ** (retryCount - 1)), signal);
+      if (signal?.aborted) break;
+      const next = await runAttempt();
+      attemptedUnits += Math.max(0, Number(next?.total) || 0);
+      pageUsage = mergePageUsage(pageUsage, next?.pageUsage);
+      totalChars += Math.max(0, Number(next?.chars) || 0);
+      integrityWarnings += Math.max(0, Number(next?.integrityWarnings) || 0);
+      rpdWarning = rpdWarning || !!next?.rpdWarning;
+      result = next;
+    }
+
+    return {
+      result: {
+        ...result,
+        ...(pageUsage ? { pageUsage } : {}),
+        ...(Object.prototype.hasOwnProperty.call(result || {}, 'chars') ? { chars: totalChars } : {}),
+        integrityWarnings,
+        rpdWarning,
+      },
+      attemptedUnits,
+      retryCount,
+    };
+  }
+
   // ─── Google Docs 偵測 ────────────────────────────────
 
   function isGoogleDocsEditorPage() {
@@ -455,6 +567,8 @@
     // v1.5.x 起網頁翻譯是一次性動作，不再把 slot 傳給後續 tab / SPA 導航。
     // v1.4.13: options.label 由 preset 傳入，在 loading toast 顯示讓使用者知道目前哪個 preset 在跑。
     const labelPrefix = options.label ? `[${options.label}] ` : '';
+    const sessionUrl = location.href;
+    const sessionTitle = document.title;
 
     if (STATE.translated) {
       restorePage();
@@ -491,14 +605,22 @@
     try {
       settings = await browser.storage.sync.get(null);
     } catch (_) { /* 讀取失敗用 default */ }
+    if (location.href !== sessionUrl) return;
 
     let units = SK.collectParagraphs();
     if (shouldSkipSimplifiedChinesePage(settings, units)) return;
 
+    invalidateDynamicTranslationSession();
     STATE.translating = true;
-    STATE.abortController = new AbortController();
+    const initialController = new AbortController();
+    STATE.abortController = initialController;
+    const initialEpoch = STATE.translationEpoch || 0;
+    const ownsInitialSession = () =>
+      STATE.abortController === initialController &&
+      (STATE.translationEpoch || 0) === initialEpoch &&
+      location.href === sessionUrl;
     const translateStartTime = Date.now();
-    const abortSignal = STATE.abortController.signal;
+    const abortSignal = initialController.signal;
 
     if (units.length === 0) {
       STATE.lastTranslationStats = {
@@ -522,6 +644,7 @@
 
     const discoveredUnitCount = units.length;
     const budgetClaim = await claimTabUnitBudget(discoveredUnitCount, maxTotalUnits);
+    if (!ownsInitialSession()) return;
     let truncatedCount = discoveredUnitCount - budgetClaim.granted;
     if (truncatedCount > 0) {
       SK.sendLog('warn', 'translate', 'tab page budget truncated frame units', {
@@ -640,6 +763,7 @@
       }
     }
 
+    if (!ownsInitialSession()) return;
     SK.showToast('loading', `${labelPrefix}翻译中… 0 / ${total}`, {
       progress: 0,
       startTimer: true,
@@ -656,28 +780,79 @@
         STATE._glossaryPromise = null;
       }
 
-      const { done, failures, pageUsage, rpdWarning, integrityWarnings } = await SK.translateUnits(units, {
-        glossary,
-        signal: abortSignal,
-        engine: options.engine || null,
-        modelOverride: options.modelOverride || null,
-        onProgress: (d, t, mismatch) => SK.showToast('loading', `${labelPrefix}翻译中… ${d} / ${t}`, {
-          progress: d / t,
-          mismatch: !!mismatch,
+      const initialRun = await runInitialTranslationWithRetries(
+        () => SK.translateUnits(units, {
+          glossary,
+          signal: abortSignal,
+          engine: options.engine || null,
+          modelOverride: options.modelOverride || null,
+          isSessionCurrent: ownsInitialSession,
+          onProgress: (d, t, mismatch) => SK.showToast('loading', `${labelPrefix}翻译中… ${d} / ${t}`, {
+            progress: d / t,
+            mismatch: !!mismatch,
+          }),
         }),
-      });
+        { signal: abortSignal, labelPrefix },
+      );
+      const { done, failures, pageUsage, rpdWarning, integrityWarnings } = initialRun.result;
 
       if (abortSignal.aborted) {
-        SK.sendLog('info', 'translate', 'translation aborted', { done, total });
-        invalidateDynamicTranslationSession();
-        SK.restoreElementTranslations?.();
-        SK.restoreAttributeTranslations?.();
+        SK.sendLog('info', 'translate', 'translation aborted', { done, total, url: sessionUrl });
+        if (done > 0 || (pageUsage?.inputTokens || 0) > 0 || (pageUsage?.outputTokens || 0) > 0) {
+          browser.runtime.sendMessage({
+            type: 'LOG_USAGE',
+            payload: {
+              url: sessionUrl,
+              title: sessionTitle,
+              engine: pageUsage.engine || options.engine || 'deepseek',
+              model: pageUsage.model || options.modelOverride || undefined,
+              inputTokens: pageUsage.inputTokens || 0,
+              outputTokens: pageUsage.outputTokens || 0,
+              cachedTokens: pageUsage.cachedTokens || 0,
+              billedInputTokens: pageUsage.billedInputTokens || 0,
+              billedCostUSD: pageUsage.billedCostUSD || 0,
+              segments: initialRun.attemptedUnits,
+              cacheHits: pageUsage.cacheHits || 0,
+              durationMs: Date.now() - translateStartTime,
+              timestamp: Date.now(),
+              cancelled: true,
+            },
+          }).catch(() => {});
+        }
+        if (!ownsInitialSession()) return;
+        abortAndRestoreTranslationDom();
         STATE.translatedHTML.clear();
         STATE.translated = false;
         STATE.translatedBy = null;
         STATE.translationRoute = null;
         STATE.lastTranslationStats = null;
         SK.showToast('success', '已取消翻译', { progress: 1, stopTimer: true, autoHideMs: 2000 });
+        return;
+      }
+
+      if (!ownsInitialSession()) {
+        if ((pageUsage?.inputTokens || 0) > 0 || (pageUsage?.outputTokens || 0) > 0 ||
+            (pageUsage?.billedCostUSD || 0) > 0) {
+          browser.runtime.sendMessage({
+            type: 'LOG_USAGE',
+            payload: {
+              url: sessionUrl,
+              title: sessionTitle,
+              engine: pageUsage.engine || options.engine || 'deepseek',
+              model: pageUsage.model || options.modelOverride || undefined,
+              inputTokens: pageUsage.inputTokens || 0,
+              outputTokens: pageUsage.outputTokens || 0,
+              cachedTokens: pageUsage.cachedTokens || 0,
+              billedInputTokens: pageUsage.billedInputTokens || 0,
+              billedCostUSD: pageUsage.billedCostUSD || 0,
+              segments: initialRun.attemptedUnits,
+              cacheHits: pageUsage.cacheHits || 0,
+              durationMs: Date.now() - translateStartTime,
+              timestamp: Date.now(),
+              outcome: 'superseded',
+            },
+          }).catch(() => {});
+        }
         return;
       }
 
@@ -702,7 +877,7 @@
         engine: activeEngine,
         model: activeModel,
         total: total + truncatedCount,
-        attempted: total,
+        attempted: initialRun.attemptedUnits,
         done,
         failed: Math.max(0, total - done),
         truncated: truncatedCount,
@@ -752,7 +927,7 @@
             : 'n/a',
           billedCostUSD: pageUsage.billedCostUSD,
           localCacheHitSegments: pageUsage.cacheHits,
-          url: location.href,
+          url: sessionUrl,
         });
         const residualEligible = STATE.lastTranslationStats.residualEligible || 0;
         if (residualEligible > 0 && STATE.remainingUnitBudget > 0) {
@@ -771,12 +946,13 @@
       }
 
       // 記錄用量到 IndexedDB
-      if (done > 0) {
+      if (done > 0 || (pageUsage?.inputTokens || 0) > 0 ||
+          (pageUsage?.outputTokens || 0) > 0 || (pageUsage?.billedCostUSD || 0) > 0) {
         browser.runtime.sendMessage({
           type: 'LOG_USAGE',
           payload: {
-            url: location.href,
-            title: document.title,
+            url: sessionUrl,
+            title: sessionTitle,
             engine: pageUsage.engine || options.engine || 'deepseek',
             model: pageUsage.model || options.modelOverride || undefined,
             inputTokens: pageUsage.inputTokens,
@@ -784,10 +960,11 @@
             cachedTokens: pageUsage.cachedTokens,
             billedInputTokens: pageUsage.billedInputTokens,
             billedCostUSD: pageUsage.billedCostUSD,
-            segments: total,
+            segments: initialRun.attemptedUnits,
             cacheHits: pageUsage.cacheHits,
             durationMs: Date.now() - translateStartTime,
             timestamp: Date.now(),
+            outcome: done > 0 ? 'completed' : 'failed',
           },
         }).catch(() => {});
       }
@@ -805,13 +982,15 @@
       scheduleRescanForLateContent();
     } catch (err) {
       SK.sendLog('error', 'translate', 'translatePage error', { error: err.message || String(err) });
-      if (!abortSignal.aborted) {
+      if (ownsInitialSession() && !abortSignal.aborted) {
         SK.showToast('error', `翻译失败:${err.message}`, { stopTimer: true });
       }
     } finally {
-      STATE.translating = false;
-      STATE.abortController = null;
-      reportFrameState();
+      if (STATE.abortController === initialController) {
+        STATE.translating = false;
+        STATE.abortController = null;
+        reportFrameState();
+      }
     }
   };
 
@@ -819,11 +998,11 @@
 
   function restorePage() {
     if (editModeActive) toggleEditMode(false);
-    invalidateDynamicTranslationSession();
-    SK.cancelRescan();
-    SK.stopSpaObserver();
-    SK.restoreElementTranslations?.();
-    SK.restoreAttributeTranslations?.();
+    // Abort first, but keep the current epoch until its exact DOM generations
+    // have been restored. Advancing the epoch before restore would make every
+    // fine-grained element/fragment record appear stale and leave translations
+    // stranded in the page.
+    abortAndRestoreTranslationDom();
     STATE.translated = false;
     STATE.translatedBy = null;  // v1.4.0
     STATE.translationRoute = null;
@@ -847,7 +1026,11 @@
   // <a> 連結（【N】/【/N】）與 atomic 元素（【*N】），其餘 span/b/i/abbr 直接取文字。
   // 相比 v1.4.1 的 serializeWithPlaceholders+⟦→【 轉換，本版大幅減少標記數量
   // （通常 2-4 個，而非 10+），Google MT 不再被過多標記搞亂位置。
-  SK.translateUnitsGoogle = async function translateUnitsGoogle(units, { onProgress, signal } = {}) {
+  SK.translateUnitsGoogle = async function translateUnitsGoogle(units, {
+    onProgress,
+    signal,
+    isSessionCurrent,
+  } = {}) {
     const total = units.length;
     const sourceTexts = units.map(unit => SK.getUnitText(unit));
 
@@ -877,7 +1060,7 @@
     SK.sendLog('info', 'translate', 'translateUnitsGoogle start', { batches: jobs.length, total });
 
     await runWithConcurrency(jobs, 5, async (job) => {
-      if (signal?.aborted) return;
+      if (signal?.aborted || (isSessionCurrent && !isSessionCurrent())) return;
       const batchIdx = jobs.indexOf(job);
       try {
         const response = await Promise.race([
@@ -893,8 +1076,8 @@
           ),
         ]);
         if (!response?.ok) throw new Error(response?.error || '未知错误');
-        if (signal?.aborted) return;
         totalChars += response.usage?.chars || 0;
+        if (signal?.aborted || (isSessionCurrent && !isSessionCurrent())) return;
         const translations = response.result;
         if (!Array.isArray(translations) || translations.length !== job.texts.length) {
           throw new Error(`返回段数异常：预期 ${job.texts.length}，实际 ${Array.isArray(translations) ? translations.length : 0}`);
@@ -937,14 +1120,55 @@
     return { done, total, failures, chars: totalChars, integrityWarnings };
   };
 
+  function dynamicBudgetIdentity(unit) {
+    if (!unit || typeof unit !== 'object') return null;
+    if (unit.kind === 'fragment') return unit.startNode || unit.el || null;
+    return unit.el || null;
+  }
+
+  function dynamicBudgetSignature(unit) {
+    return `${unit?.kind || 'element'}|${unit?.attribute || ''}|${String(SK.getUnitText(unit) || '')
+      .replace(/\s+/g, ' ')
+      .trim()}`;
+  }
+
+  function dynamicBudgetSignatureSet(unit, create = false) {
+    const identity = dynamicBudgetIdentity(unit);
+    if (!identity || (typeof identity !== 'object' && typeof identity !== 'function')) return null;
+    if (!STATE.dynamicBudgetReservations?.get) STATE.dynamicBudgetReservations = new WeakMap();
+    let signatures = STATE.dynamicBudgetReservations.get(identity);
+    if (!signatures && create) {
+      signatures = new Set();
+      STATE.dynamicBudgetReservations.set(identity, signatures);
+    }
+    return signatures || null;
+  }
+
+  function hasDynamicBudgetReservation(unit, signature) {
+    return !!dynamicBudgetSignatureSet(unit)?.has(signature);
+  }
+
+  function reserveDynamicBudget(unit, signature) {
+    dynamicBudgetSignatureSet(unit, true)?.add(signature);
+  }
+
   // 动态内容必须沿用首次翻译的引擎、模型与术语表。过去 Google 页面和备用模型
   // 在 rescan 时会悄悄切回默认主 LLM，既破坏一致性也可能产生意外费用。
   SK.translateDynamicUnits = async function translateDynamicUnits(units, { onProgress, signal } = {}) {
+    // A residual unit is already represented in the current coverage
+    // denominator. Retrying it must replace that unresolved slot rather than
+    // append a second historical attempt to total; genuinely new SPA content
+    // still expands the observable page total.
+    const priorResidualEligible = Math.max(
+      0,
+      Number(STATE.lastTranslationStats?.residualEligible) || 0,
+    );
     if (!STATE.dynamicAbortController || STATE.dynamicAbortController.signal.aborted) {
       STATE.dynamicAbortController = new AbortController();
     }
     const sessionController = STATE.dynamicAbortController;
     const epoch = STATE.translationEpoch || 0;
+    const sessionUrl = location.href;
     const sessionSignal = sessionController.signal;
     const effectiveSignal = signal && typeof AbortSignal.any === 'function'
       ? AbortSignal.any([sessionSignal, signal])
@@ -953,21 +1177,50 @@
       return { done: 0, total: 0, failures: [], skippedByBudget: 0 };
     }
 
-    const budgetClaim = await claimTabUnitBudget(units.length, null);
+    const budgetEntries = units.map((unit, index) => {
+      const signature = dynamicBudgetSignature(unit);
+      return {
+        unit,
+        index,
+        signature,
+        reserved: hasDynamicBudgetReservation(unit, signature),
+      };
+    });
+    const unreservedEntries = budgetEntries.filter(entry => !entry.reserved);
+    const budgetClaim = unreservedEntries.length > 0
+      ? await claimTabUnitBudget(unreservedEntries.length, null)
+      : { granted: 0, remaining: STATE.remainingUnitBudget };
     if (effectiveSignal.aborted || epoch !== (STATE.translationEpoch || 0)) {
       return { done: 0, total: 0, failures: [], skippedByBudget: units.length, staleSession: true };
     }
     STATE.remainingUnitBudget = budgetClaim.remaining;
-    const effectiveUnits = units.slice(0, budgetClaim.granted);
+    const newlyGranted = new Set(
+      unreservedEntries.slice(0, budgetClaim.granted).map(entry => entry.index),
+    );
+    for (const entry of unreservedEntries) {
+      if (newlyGranted.has(entry.index)) reserveDynamicBudget(entry.unit, entry.signature);
+    }
+    const attemptedEntries = budgetEntries.filter(entry => entry.reserved || newlyGranted.has(entry.index));
+    const effectiveUnits = attemptedEntries.map(entry => entry.unit);
+    const attemptedIndexes = attemptedEntries.map(entry => entry.index);
     const skippedByBudget = units.length - effectiveUnits.length;
     if (effectiveUnits.length === 0) {
-      return { done: 0, total: 0, failures: [], skippedByBudget };
+      return { done: 0, total: 0, failures: [], skippedByBudget, attemptedIndexes };
     }
 
     const route = STATE.translationRoute || { engine: STATE.translatedBy || 'deepseek' };
+    const isSessionCurrent = () =>
+      !effectiveSignal.aborted &&
+      STATE.dynamicAbortController === sessionController &&
+      epoch === (STATE.translationEpoch || 0) &&
+      location.href === sessionUrl;
     let result;
     if (route.engine === 'google') {
-      result = await SK.translateUnitsGoogle(effectiveUnits, { onProgress, signal: effectiveSignal });
+      result = await SK.translateUnitsGoogle(effectiveUnits, {
+        onProgress,
+        signal: effectiveSignal,
+        isSessionCurrent,
+      });
     } else {
       result = await SK.translateUnits(effectiveUnits, {
         onProgress,
@@ -975,26 +1228,56 @@
         glossary: route.glossary || null,
         engine: route.engine || null,
         modelOverride: route.modelOverride || null,
+        isSessionCurrent,
       });
     }
-    if (effectiveSignal.aborted || epoch !== (STATE.translationEpoch || 0)) {
-      return { ...result, done: 0, skippedByBudget, staleSession: true };
+    if (!isSessionCurrent()) {
+      return { ...result, done: 0, skippedByBudget, attemptedIndexes, staleSession: true };
     }
     if (STATE.lastTranslationStats) {
-      STATE.lastTranslationStats.total += result.total || 0;
-      STATE.lastTranslationStats.attempted += result.total || 0;
-      STATE.lastTranslationStats.done += result.done || 0;
+      const attempted = Math.max(0, Number(result.total) || 0);
+      const currentTotal = Math.max(
+        0,
+        Number(STATE.lastTranslationStats.total) || 0,
+      );
+      const currentDone = Math.max(
+        0,
+        Number(STATE.lastTranslationStats.done) || 0,
+      );
+      // Only unresolved slots already present in `total` are retries. A page
+      // can append fresh content while the initial request is in flight; that
+      // content may already be present in the audit, but still needs to grow
+      // the denominator when it is first attempted.
+      const existingUnresolved = Math.min(
+        priorResidualEligible,
+        Math.max(0, currentTotal - currentDone),
+      );
+      const retriedExisting = Math.min(existingUnresolved, attempted);
+      const newlyObserved = Math.max(0, attempted - retriedExisting);
+      STATE.lastTranslationStats.total = currentTotal + newlyObserved;
+      STATE.lastTranslationStats.attempted = Math.max(
+        0,
+        Number(STATE.lastTranslationStats.attempted) || 0,
+      ) + attempted;
+      STATE.lastTranslationStats.done = Math.min(
+        STATE.lastTranslationStats.total,
+        currentDone +
+          Math.max(0, Number(result.done) || 0),
+      );
       // `failed` is an unresolved current-batch signal, not a lifetime attempt
       // counter. Previously failed nodes may succeed on a later dynamic retry;
       // residualEligible below remains the page-level source of truth.
-      STATE.lastTranslationStats.failed = Math.max(0, (result.total || 0) - (result.done || 0));
+      STATE.lastTranslationStats.failed = Math.max(
+        0,
+        attempted - (Number(result.done) || 0),
+      );
       STATE.lastTranslationStats.integrityWarnings += result.integrityWarnings || 0;
       STATE.lastTranslationStats.cacheHits += result.pageUsage?.cacheHits || 0;
       STATE.lastTranslationStats.dedupedSegments += result.pageUsage?.dedupedSegments || 0;
       Object.assign(STATE.lastTranslationStats, SK.auditTranslationCoverage?.() || {});
     }
     reportFrameState();
-    return { ...result, skippedByBudget };
+    return { ...result, skippedByBudget, attemptedIndexes };
   };
 
   // ─── v1.4.0: Google Translate 翻譯整頁 ──────────────────────
@@ -1002,6 +1285,8 @@
     // v1.4.12: gtOptions.slot 由 preset 快速鍵注入，僅代表本次手動 preset。
     // v1.4.13: gtOptions.label 顯示於 loading toast
     const labelPrefix = gtOptions.label ? `[${gtOptions.label}] ` : '';
+    const sessionUrl = location.href;
+    const sessionTitle = document.title;
     // 若同一引擎已翻譯 → 還原（toggle）
     if (STATE.translated && STATE.translatedBy === 'google') {
       restorePage();
@@ -1028,13 +1313,21 @@
     // 簡中偵測（與 LLM 路徑相同邏輯）
     let settings = {};
     try { settings = await browser.storage.sync.get(null); } catch (_) {}
+    if (location.href !== sessionUrl) return;
     let units = SK.collectParagraphs();
     if (shouldSkipSimplifiedChinesePage(settings, units)) return;
 
+    invalidateDynamicTranslationSession();
     STATE.translating = true;
-    STATE.abortController = new AbortController();
+    const initialController = new AbortController();
+    STATE.abortController = initialController;
+    const initialEpoch = STATE.translationEpoch || 0;
+    const ownsInitialSession = () =>
+      STATE.abortController === initialController &&
+      (STATE.translationEpoch || 0) === initialEpoch &&
+      location.href === sessionUrl;
     const translateStartTime = Date.now();
-    const abortSignal = STATE.abortController.signal;
+    const abortSignal = initialController.signal;
 
     if (units.length === 0) {
       STATE.lastTranslationStats = {
@@ -1056,6 +1349,7 @@
     if (Number.isFinite(v) && v >= 0) maxTotalUnits = v;
     const discoveredUnitCount = units.length;
     const budgetClaim = await claimTabUnitBudget(discoveredUnitCount, maxTotalUnits);
+    if (!ownsInitialSession()) return;
     let truncatedCount = discoveredUnitCount - budgetClaim.granted;
     if (truncatedCount > 0) units = units.slice(0, budgetClaim.granted);
     const total = units.length;
@@ -1083,17 +1377,21 @@
     SK.showToast('loading', `${labelPrefix}Google 翻译中… 0 / ${total}`, { progress: 0, startTimer: true });
 
     try {
-      const { done, failures, chars, integrityWarnings } = await SK.translateUnitsGoogle(units, {
-        signal: abortSignal,
-        onProgress: (d, t) => SK.showToast('loading', `${labelPrefix}Google 翻译中… ${d} / ${t}`, {
-          progress: d / t,
+      const initialRun = await runInitialTranslationWithRetries(
+        () => SK.translateUnitsGoogle(units, {
+          signal: abortSignal,
+          isSessionCurrent: ownsInitialSession,
+          onProgress: (d, t) => SK.showToast('loading', `${labelPrefix}Google 翻译中… ${d} / ${t}`, {
+            progress: d / t,
+          }),
         }),
-      });
+        { signal: abortSignal, labelPrefix: `${labelPrefix}Google ` },
+      );
+      const { done, failures, chars, integrityWarnings } = initialRun.result;
 
       if (abortSignal.aborted) {
-        invalidateDynamicTranslationSession();
-        SK.restoreElementTranslations?.();
-        SK.restoreAttributeTranslations?.();
+        if (!ownsInitialSession()) return;
+        abortAndRestoreTranslationDom();
         STATE.translatedHTML.clear();
         STATE.translated = false;
         STATE.translatedBy = null;
@@ -1102,6 +1400,8 @@
         SK.showToast('success', '已取消翻译', { progress: 1, stopTimer: true, autoHideMs: 2000 });
         return;
       }
+
+      if (!ownsInitialSession()) return;
 
       if (failures.length) {
         const failedSegs = failures.reduce((s, f) => s + f.count, 0);
@@ -1119,7 +1419,7 @@
         engine: 'google',
         model: null,
         total: total + truncatedCount,
-        attempted: total,
+        attempted: initialRun.attemptedUnits,
         done,
         failed: Math.max(0, total - done),
         truncated: truncatedCount,
@@ -1153,20 +1453,22 @@
 
       // 記錄用量（engine 欄位由 background 的 handleTranslateGoogle 寫入）
       SK.sendLog('info', 'translate', 'google page translation done', {
-        segments: total, chars, elapsed: Date.now() - translateStartTime, url: location.href,
+        segments: total, chars, elapsed: Date.now() - translateStartTime, url: sessionUrl, title: sessionTitle,
       });
 
       SK.startSpaObserver();
       scheduleRescanForLateContent();
     } catch (err) {
       SK.sendLog('error', 'translate', 'translatePageGoogle error', { error: err.message || String(err) });
-      if (!abortSignal.aborted) {
+      if (ownsInitialSession() && !abortSignal.aborted) {
         SK.showToast('error', `翻译失败：${err.message}`, { stopTimer: true });
       }
     } finally {
-      STATE.translating = false;
-      STATE.abortController = null;
-      reportFrameState();
+      if (STATE.abortController === initialController) {
+        STATE.translating = false;
+        STATE.abortController = null;
+        reportFrameState();
+      }
     }
   };
 
@@ -1284,11 +1586,13 @@
       return true;
     }
     if (msg?.type === 'REQUEST_FRAME_STATE') {
+      refreshCurrentCoverage();
       reportFrameState();
       sendResponse({ ok: true, frameStateReported: true });
       return true;
     }
     if (msg?.type === 'GET_STATE') {
+      refreshCurrentCoverage();
       sendResponse({
         ok: true,
         translated: STATE.translated,

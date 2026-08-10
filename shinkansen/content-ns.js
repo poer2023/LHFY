@@ -25,6 +25,7 @@ if (window.__shinkansen_loaded) {
     translating: false,      // v0.80: 翻譯進行中（防止重複觸發 + 支援中途取消）
     abortController: null,   // v0.80: AbortController，翻譯中按 Alt+S 或離開頁面時 abort
     dynamicAbortController: null, // 当前已翻译页面的动态补扫会话
+    dynamicBudgetReservations: new WeakMap(), // unit identity → claimed source signatures
     translationEpoch: 0,    // restore/navigation 后使迟到的 provider 响应失效
     remainingUnitBudget: Infinity, // maxTranslateUnits 对整个页面会话生效
     cache: new Map(),       // 段落文字 → 譯文
@@ -35,6 +36,10 @@ if (window.__shinkansen_loaded) {
     originalHTML: new Map(), // el → originalHTML
     // v1.0.14: 儲存翻譯後的 innerHTML，用於偵測框架覆寫並重新套用。
     translatedHTML: new Map(), // el → translatedHTML
+    // Exact Text-node generations produced by element-unit injection. This
+    // keeps the current-DOM numerator valid when a descendant attribute or a
+    // newly appended child changes outerHTML without replacing translated text.
+    translatedElementRecords: new Map(),
     // Attribute-like translation units cannot use innerHTML snapshots. Keep
     // their original and translated values independently so restoring a page
     // never overwrites user-entered form values or unrelated DOM state.
@@ -47,6 +52,10 @@ if (window.__shinkansen_loaded) {
     // virtualized list can reuse the same Text node for a different item; node
     // identity alone must not make that novel source look already translated.
     translatedFragmentNodes: new WeakMap(),
+    // Iterable fragment-level records support a current-DOM coverage audit.
+    // Each record owns only the Text nodes produced by one fragment injection;
+    // stale/detached generations are removed during audit and restore.
+    translatedFragmentRecords: new Set(),
     // Legacy flags kept for restore/test compatibility. Webpage translation is one-shot;
     // SPA/new-tab auto-translate is controlled only by autoTranslate + domain whitelist.
     stickyTranslate: false,
@@ -186,6 +195,9 @@ if (window.__shinkansen_loaded) {
   SK.HARD_EXCLUDE_TAGS = new Set([
     'SCRIPT', 'STYLE', 'CODE', 'NOSCRIPT', 'TEXTAREA', 'INPUT', 'BUTTON', 'SELECT',
   ]);
+  SK.HARD_EXCLUDE_SELECTOR = Array.from(SK.HARD_EXCLUDE_TAGS)
+    .map(tag => tag.toLowerCase())
+    .join(',');
 
   // 語意容器排除
   SK.SEMANTIC_CONTAINER_EXCLUDE_TAGS = new Set([]);
@@ -251,6 +263,8 @@ if (window.__shinkansen_loaded) {
   SK.SPA_OBSERVER_DEBOUNCE_MS = 1000;
   SK.SPA_OBSERVER_MAX_RESCANS = Infinity;
   SK.SPA_OBSERVER_MAX_UNITS = 50;
+  SK.SPA_OBSERVER_MAX_AUTOMATIC_RETRIES = 2;
+  SK.SPA_OBSERVER_RETRY_BASE_MS = 750;
   SK.SPA_NAV_SETTLE_MS = 800;
 
   // 術語表常數
@@ -351,6 +365,7 @@ if (window.__shinkansen_loaded) {
     if (child.nodeType === Node.TEXT_NODE) return true;
     if (child.nodeType !== Node.ELEMENT_NODE) return false;
     if (SK.HARD_EXCLUDE_TAGS.has(child.tagName)) return false;
+    if (SK.HARD_EXCLUDE_SELECTOR && child.querySelector?.(SK.HARD_EXCLUDE_SELECTOR)) return false;
     if (SK.BLOCK_TAGS_SET.has(child.tagName)) return false;
     if (SK.containsBlockDescendant(child)) return false;
     return true;

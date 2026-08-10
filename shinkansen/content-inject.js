@@ -60,7 +60,21 @@
     // otherwise "show original" would roll it back to a stale first render.
     if (!originals.has(attribute) ||
         (previousTranslation !== undefined && currentValue !== previousTranslation)) {
-      originals.set(attribute, captureAttributeSnapshot(el, attribute));
+      const previousOriginal = originals.get(attribute);
+      const snapshot = captureAttributeSnapshot(el, attribute);
+      // For button-like inputs a framework can update only the `value` IDL
+      // property. Our previous translation still owns the content attribute in
+      // that case, so snapshotting it as the next page source would strand an
+      // extension-written translation after restore. Preserve the last known
+      // page-owned attribute state while advancing only the property source.
+      if (attribute === 'value' && previousOriginal &&
+          previousTranslation !== undefined &&
+          snapshot.propertyValue !== previousTranslation &&
+          snapshot.hadAttribute && snapshot.value === previousTranslation) {
+        snapshot.hadAttribute = previousOriginal.hadAttribute;
+        snapshot.value = previousOriginal.value;
+      }
+      originals.set(attribute, snapshot);
     }
   }
 
@@ -98,21 +112,289 @@
     return el === root || !!root.contains?.(el);
   }
 
-  /** Restore only element DOM that still matches our last injected output. */
+  function collectOwnedNodes(roots) {
+    const nodes = [];
+    const visit = node => {
+      if (!node) return;
+      nodes.push(node);
+      for (const child of Array.from(node.childNodes || [])) visit(child);
+    };
+    for (const root of roots || []) visit(root);
+    return nodes;
+  }
+
+  function snapshotOwnedElements(ownedNodes) {
+    return (ownedNodes || [])
+      .filter(node => node?.nodeType === Node.ELEMENT_NODE)
+      .map(node => ({
+        node,
+        attributes: new Map(Array.from(node.attributes || [], attr => [attr.name, attr.value])),
+      }));
+  }
+
+  function elementDescendants(roots) {
+    return collectOwnedNodes(roots).filter(node => node?.nodeType === Node.ELEMENT_NODE);
+  }
+
+  function findElementCounterpart(source, sourceRoots, targetRoots) {
+    if (!source || source.nodeType !== Node.ELEMENT_NODE) return null;
+    const targets = elementDescendants(targetRoots).filter(node => node.tagName === source.tagName);
+    if (targets.length === 0) return null;
+    if (source.id) {
+      const byId = targets.filter(node => node.id === source.id);
+      if (byId.length === 1) return byId[0];
+    }
+    for (const name of ['href', 'src', 'name', 'role', 'aria-label']) {
+      const value = source.getAttribute?.(name);
+      if (!value) continue;
+      const matched = targets.filter(node => node.getAttribute?.(name) === value);
+      if (matched.length === 1) return matched[0];
+    }
+    const sources = elementDescendants(sourceRoots).filter(node => node.tagName === source.tagName);
+    const index = sources.indexOf(source);
+    return index >= 0 ? (targets[index] || null) : (targets.length === 1 ? targets[0] : null);
+  }
+
+  function collectNovelAttachments(record) {
+    if (!Array.isArray(record?.ownedNodes) || record.ownedNodes.length === 0) return [];
+    const owned = new Set(record.ownedNodes);
+    const attachments = [];
+    const visitOwned = node => {
+      for (const child of Array.from(node?.childNodes || [])) {
+        if (!owned.has(child)) {
+          attachments.push({ node: child, owner: node });
+          continue;
+        }
+        visitOwned(child);
+      }
+    };
+    for (const root of record.insertedNodes || []) {
+      if (owned.has(root)) visitOwned(root);
+    }
+    return attachments;
+  }
+
+  function recordOutputIsCurrent(record) {
+    return record?.epoch === (STATE.translationEpoch || 0) &&
+      record.parent?.isConnected &&
+      Array.isArray(record.insertedNodes) &&
+      record.insertedNodes.length > 0 &&
+      record.insertedNodes.every(node => node?.parentNode === record.parent) &&
+      Array.isArray(record.textNodes) &&
+      record.textNodes.length > 0 &&
+      record.textNodes.every(node =>
+        node?.isConnected && SK.isCurrentTranslatedFragmentNode?.(node)
+      );
+  }
+
+  function restoreRecordedDom(record) {
+    if (!recordOutputIsCurrent(record)) return 0;
+    const sourceRoots = record.insertedNodes;
+    const restoredNodes = (record.originalNodes || []).map(node => node.cloneNode(true));
+    const novelAttachments = collectNovelAttachments(record).map(attachment => {
+      const candidateReplacement = attachment.node?.nodeType === Node.ELEMENT_NODE
+        ? findElementCounterpart(attachment.node, sourceRoots, restoredNodes)
+        : null;
+      const replacedOwnedNode = candidateReplacement
+        ? (record.ownedNodes || []).find(node =>
+          node?.nodeType === Node.ELEMENT_NODE &&
+          findElementCounterpart(node, sourceRoots, restoredNodes) === candidateReplacement
+        )
+        : null;
+      return {
+        ...attachment,
+        // A same-id/href sibling can be a genuine new action. Treat it as a
+        // replacement only when the corresponding extension-owned descendant
+        // actually disappeared from the live output.
+        replacementTarget: replacedOwnedNode &&
+          (!replacedOwnedNode.isConnected || !record.parent.contains?.(replacedOwnedNode))
+          ? candidateReplacement
+          : null,
+        target: attachment.owner?.nodeType === Node.ELEMENT_NODE
+          ? findElementCounterpart(attachment.owner, sourceRoots, restoredNodes)
+          : null,
+      };
+    });
+    const deletedOwnedElements = (record.ownedNodes || [])
+      .filter(node => node?.nodeType === Node.ELEMENT_NODE &&
+        (!node.isConnected || !record.parent.contains?.(node)))
+      .map(node => findElementCounterpart(node, sourceRoots, restoredNodes))
+      .filter(Boolean);
+    const mediaTransplants = (record.preservedMediaNodes || [])
+      .filter(node => node?.isConnected && record.parent.contains?.(node))
+      .map(node => ({
+        node,
+        target: findElementCounterpart(node, sourceRoots, restoredNodes),
+      }))
+      .filter(item => item.target);
+    const attributeDeltas = (record.ownedElementSnapshots || []).flatMap(snapshot => {
+      if (!snapshot.node?.isConnected) return [];
+      const current = new Map(Array.from(snapshot.node.attributes || [], attr => [attr.name, attr.value]));
+      const translatedValues = STATE.translatedAttributes.get(snapshot.node);
+      const names = new Set(
+        [...snapshot.attributes.keys(), ...current.keys()].filter(name => {
+          if (snapshot.attributes.get(name) === current.get(name)) return false;
+          // Attribute translations have their own exact restore provenance.
+          // Never misclassify one as a page-owned delta while transplanting the
+          // containing element generation.
+          return translatedValues?.get(name) !== current.get(name);
+        }),
+      );
+      if (names.size === 0) return [];
+      const target = findElementCounterpart(snapshot.node, sourceRoots, restoredNodes);
+      return target ? [{ snapshot, current, names, target }] : [];
+    });
+
+    const firstInserted = record.insertedNodes.find(node => node?.parentNode === record.parent) || null;
+    for (const restoredNode of restoredNodes) {
+      record.parent.insertBefore(restoredNode, firstInserted);
+    }
+
+    const replacements = new Map();
+    const transplantedNodes = new Set();
+    for (const { node, target } of mediaTransplants) {
+      if (!target?.parentNode) continue;
+      target.parentNode.replaceChild(node, target);
+      replacements.set(target, node);
+      transplantedNodes.add(node);
+    }
+    for (const { current, names, target } of attributeDeltas) {
+      const liveTarget = replacements.get(target) || target;
+      for (const name of names) {
+        if (current.has(name)) liveTarget.setAttribute(name, current.get(name));
+        else liveTarget.removeAttribute(name);
+      }
+    }
+    const pageReplacements = new Set();
+    for (const attachment of novelAttachments) {
+      const replacementTarget = replacements.get(attachment.replacementTarget) || attachment.replacementTarget;
+      if (replacementTarget?.isConnected) {
+        replacementTarget.parentNode.replaceChild(attachment.node, replacementTarget);
+        pageReplacements.add(attachment.replacementTarget);
+        continue;
+      }
+      const target = replacements.get(attachment.target) || attachment.target;
+      if (target?.isConnected) target.appendChild(attachment.node);
+      else record.parent.insertBefore(attachment.node, firstInserted);
+    }
+    for (const deletedTarget of deletedOwnedElements) {
+      if (pageReplacements.has(deletedTarget)) continue;
+      const liveTarget = replacements.get(deletedTarget) || deletedTarget;
+      if (liveTarget?.parentNode) liveTarget.parentNode.removeChild(liveTarget);
+    }
+    for (const inserted of record.insertedNodes) {
+      if (!transplantedNodes.has(inserted) && inserted.parentNode === record.parent) {
+        record.parent.removeChild(inserted);
+      }
+    }
+    return 1;
+  }
+
+  function recordOriginalTextValues(record) {
+    const values = [];
+    for (const node of collectOwnedNodes(record?.originalNodes || [])) {
+      if (node?.nodeType !== Node.TEXT_NODE || !(node.nodeValue || '').trim()) continue;
+      values.push(node.nodeValue || '');
+    }
+    return values;
+  }
+
+  function restoreRecordedTextNodesInPlace(record) {
+    if (record?.epoch !== (STATE.translationEpoch || 0) || !record.parent?.isConnected) return 0;
+    if (!Array.isArray(record.textNodes) || !Array.isArray(record.translatedTextValues)) return 0;
+    if (record.textNodes.length === 0 || record.textNodes.length !== record.translatedTextValues.length) return 0;
+    if (!record.textNodes.every(node => node?.isConnected && record.parent.contains?.(node))) return 0;
+    const originals = recordOriginalTextValues(record);
+    if (originals.length !== record.textNodes.length) return 0;
+
+    const restoredValues = [];
+    for (let index = 0; index < record.textNodes.length; index++) {
+      const current = record.textNodes[index].nodeValue || '';
+      const translated = record.translatedTextValues[index] || '';
+      const original = originals[index] || '';
+      if (!translated) return 0;
+      if (current === translated) {
+        restoredValues.push(original);
+      } else if (current.startsWith(translated)) {
+        restoredValues.push(original + current.slice(translated.length));
+      } else if (current.endsWith(translated)) {
+        restoredValues.push(current.slice(0, current.length - translated.length) + original);
+      } else {
+        return 0;
+      }
+    }
+
+    record.textNodes.forEach((node, index) => { node.nodeValue = restoredValues[index]; });
+    return 1;
+  }
+
+  function elementDepth(el) {
+    let depth = 0;
+    for (let node = el; node?.parentNode; node = node.parentNode) depth++;
+    return depth;
+  }
+
+  /**
+   * Restore exact injected generations in place. Fragment records are handled
+   * child-first, so restoring a heading never clones/removes a nested button.
+   * Whole-innerHTML fallback remains only for legacy element snapshots that do
+   * not have a fine-grained record.
+   */
   SK.restoreElementTranslations = function restoreElementTranslations(root) {
     let restored = 0;
+    const recordedParents = new Set();
+    const records = [
+      ...Array.from(STATE.translatedElementRecords || [], ([parent, record]) => ({
+        ...record,
+        parent,
+        recordKind: 'element',
+      })),
+      ...Array.from(STATE.translatedFragmentRecords || [], record => ({
+        ...record,
+        recordKind: 'fragment',
+      })),
+    ].filter(record => isWithinRestoreRoot(record.parent, root))
+      .sort((a, b) => elementDepth(b.parent) - elementDepth(a.parent));
+
+    for (const record of records) {
+      recordedParents.add(record.parent);
+      restored += restoreRecordedDom(record) || restoreRecordedTextNodesInPlace(record);
+      if (record.recordKind === 'element') STATE.translatedElementRecords.delete(record.parent);
+      else {
+        for (const existing of Array.from(STATE.translatedFragmentRecords || [])) {
+          if (existing.parent === record.parent &&
+              existing.insertedNodes === record.insertedNodes) {
+            STATE.translatedFragmentRecords.delete(existing);
+            break;
+          }
+        }
+      }
+    }
+
+    for (const parent of recordedParents) {
+      parent.removeAttribute?.('data-shinkansen-translated');
+      STATE.originalHTML.delete(parent);
+      STATE.translatedHTML.delete(parent);
+    }
+
     for (const [el, originalHTML] of Array.from(STATE.originalHTML.entries())) {
       if (!isWithinRestoreRoot(el, root)) continue;
       const translatedHTML = STATE.translatedHTML.get(el);
-      // A virtualized component may already contain a newer page-owned item.
-      // Never replace that newer generation with an older captured source.
-      if (translatedHTML !== undefined && el.innerHTML === translatedHTML) {
+      if (!recordedParents.has(el) &&
+          translatedHTML !== undefined && el.innerHTML === translatedHTML) {
         el.innerHTML = originalHTML;
         restored++;
       }
       el.removeAttribute('data-shinkansen-translated');
       STATE.originalHTML.delete(el);
       STATE.translatedHTML.delete(el);
+    }
+
+    for (const [el] of Array.from(STATE.translatedElementRecords || [])) {
+      if (isWithinRestoreRoot(el, root)) STATE.translatedElementRecords.delete(el);
+    }
+    for (const record of Array.from(STATE.translatedFragmentRecords || [])) {
+      if (isWithinRestoreRoot(record.parent, root)) STATE.translatedFragmentRecords.delete(record);
     }
     return restored;
   };
@@ -150,6 +432,62 @@
     applyAttributeValue(el, attribute, cleaned);
     attributeMapFor(STATE.translatedAttributes, el).set(attribute, cleaned);
     return { applied: true, integrity: 'complete' };
+  }
+
+  function markTranslatedTextGeneration(root, sourceText, markedNodes = []) {
+    if (!root || typeof SK.markTranslatedFragmentNode !== 'function') return markedNodes;
+    if (root.nodeType === Node.TEXT_NODE) {
+      if ((root.nodeValue || '').trim()) {
+        SK.markTranslatedFragmentNode(root, sourceText);
+        markedNodes.push(root);
+      }
+      return markedNodes;
+    }
+    if (![Node.ELEMENT_NODE, Node.DOCUMENT_FRAGMENT_NODE].includes(root.nodeType)) return markedNodes;
+    const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let textNode;
+    while ((textNode = walker.nextNode())) {
+      if (!(textNode.nodeValue || '').trim()) continue;
+      SK.markTranslatedFragmentNode(textNode, sourceText);
+      markedNodes.push(textNode);
+    }
+    return markedNodes;
+  }
+  SK.markTranslatedTextGeneration = markTranslatedTextGeneration;
+
+  SK.refreshTranslatedElementGeneration = function refreshTranslatedElementGeneration(el, sourceText = '') {
+    const textNodes = markTranslatedTextGeneration(el, sourceText, []);
+    const existing = STATE.translatedElementRecords?.get(el) || {};
+    const insertedNodes = Array.from(el.childNodes);
+    const ownedNodes = collectOwnedNodes(insertedNodes);
+    STATE.translatedElementRecords?.set(el, {
+      ...existing,
+      parent: el,
+      textNodes,
+      insertedNodes,
+      ownedNodes,
+      ownedElementSnapshots: snapshotOwnedElements(ownedNodes),
+      translatedTextValues: textNodes.map(node => node.nodeValue || ''),
+      sourceText: sourceText || existing.sourceText || '',
+      epoch: STATE.translationEpoch || 0,
+    });
+    return textNodes;
+  };
+
+  function recordElementTranslation(el, sourceText, originalNodes, preservedMediaNodes) {
+    // Record exact output Text-node generations as well as the whole-element
+    // snapshot. If a framework appends one new label inside this container,
+    // the existing translated words stay covered while only the novel node is
+    // returned to the dynamic collector.
+    STATE.translatedElementRecords?.set(el, {
+      parent: el,
+      originalNodes,
+      preservedMediaNodes,
+      sourceText: sourceText || '',
+    });
+    SK.refreshTranslatedElementGeneration(el, sourceText);
+    el.setAttribute('data-shinkansen-translated', '1');
+    STATE.translatedHTML.set(el, el.innerHTML);
   }
 
   /**
@@ -513,14 +851,15 @@
     }
     const el = unit.el;
     SK.snapshotOnce(el);
+    const originalNodes = Array.from(el.childNodes).map(node => node.cloneNode(true));
+    const originalMediaNodes = Array.from(el.querySelectorAll('img, picture, video, svg, canvas, audio'));
 
     if (slots && slots.length > 0) {
       const parsed = SK.deserializeWithPlaceholders(translation, slots);
       const { frag, ok } = parsed;
       if (ok) {
         replaceNodeInPlace(el, frag);
-        el.setAttribute('data-shinkansen-translated', '1');
-        STATE.translatedHTML.set(el, el.innerHTML);
+        recordElementTranslation(el, sourceText, originalNodes, originalMediaNodes);
         return finish({
           applied: true,
           integrity: parsed.complete ? 'complete' : 'partial',
@@ -533,19 +872,16 @@
       const recovered = tryRecoverLinkSlots(el, cleaned, slots);
       if (recovered) {
         replaceNodeInPlace(el, recovered);
-        el.setAttribute('data-shinkansen-translated', '1');
-        STATE.translatedHTML.set(el, el.innerHTML);
+        recordElementTranslation(el, sourceText, originalNodes, originalMediaNodes);
         return finish({ applied: true, integrity: 'recovered-link' });
       }
       plainTextFallback(el, cleaned);
-      el.setAttribute('data-shinkansen-translated', '1');
-      STATE.translatedHTML.set(el, el.innerHTML);
+      recordElementTranslation(el, sourceText, originalNodes, originalMediaNodes);
       return finish({ applied: true, integrity: 'plain-text-fallback' });
     }
 
     replaceTextInPlace(el, translation);
-    el.setAttribute('data-shinkansen-translated', '1');
-    STATE.translatedHTML.set(el, el.innerHTML);
+    recordElementTranslation(el, sourceText, originalNodes, originalMediaNodes);
     return finish({ applied: true, integrity: 'complete' });
   };
 
@@ -554,8 +890,6 @@
     const { el, startNode, endNode } = unit;
 
     if (!startNode || startNode.parentNode !== el) return { applied: false, integrity: 'stale-fragment' };
-
-    SK.snapshotOnce(el);
 
     let newContent;
     if (slots && slots.length > 0) {
@@ -587,6 +921,7 @@
       if (cur === endNode) break;
       cur = cur.nextSibling;
     }
+    const originalNodes = toRemove.map(node => node.cloneNode(true));
     for (const n of toRemove) {
       if (n.parentNode === el) el.removeChild(n);
     }
@@ -594,10 +929,24 @@
       ? Array.from(newContent.childNodes)
       : [newContent];
     el.insertBefore(newContent, anchor);
+    const translatedTextNodes = [];
     for (const inserted of insertedNodes) {
-      SK.markTranslatedFragmentNode?.(inserted, sourceText);
+      markTranslatedTextGeneration(inserted, sourceText, translatedTextNodes);
     }
-    STATE.translatedHTML.set(el, el.innerHTML);
+    if (translatedTextNodes.length > 0) {
+      const ownedNodes = collectOwnedNodes(insertedNodes);
+      STATE.translatedFragmentRecords?.add({
+        parent: el,
+        insertedNodes,
+        originalNodes,
+        ownedNodes,
+        ownedElementSnapshots: snapshotOwnedElements(ownedNodes),
+        textNodes: translatedTextNodes,
+        translatedTextValues: translatedTextNodes.map(node => node.nodeValue || ''),
+        sourceText: sourceText || '',
+        epoch: STATE.translationEpoch || 0,
+      });
+    }
     return { applied: true, integrity };
   }
 

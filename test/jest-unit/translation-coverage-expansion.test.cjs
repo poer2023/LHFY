@@ -205,6 +205,7 @@ describe('translation coverage expansion', () => {
     env.document.body.appendChild(frame);
 
     expect(SK.auditTranslationCoverage()).toEqual({
+      translatedEligible: 0,
       residualEligible: 0,
       shadowRootCount: 0,
       frameCount: 1,

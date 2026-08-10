@@ -18,6 +18,8 @@
   let spaObserverRescanCount = 0;
   let spaObserverRescanInFlight = false;
   let spaObserverRescanQueued = false;
+  let spaObserverRetryTimer = null;
+  let spaObserverAutomaticRetryCount = 0;
   let contentGuardInterval = null;
   let spaUrlPollTimer = null;
   let spaDisabled = false;
@@ -89,7 +91,6 @@
     }
     STATE.dynamicAbortController?.abort();
     STATE.dynamicAbortController = null;
-    STATE.translationEpoch = (STATE.translationEpoch || 0) + 1;
     SK.cancelRescan?.();
     stopSpaObserver();
     // Persistent SPA shells keep header/search/nav nodes connected across
@@ -97,8 +98,12 @@
     // exactly our last translation; novel page-owned content is preserved.
     SK.restoreElementTranslations?.();
     SK.restoreAttributeTranslations?.();
+    STATE.translationEpoch = (STATE.translationEpoch || 0) + 1;
+    STATE.dynamicBudgetReservations = new WeakMap();
     STATE.originalHTML.clear();
     STATE.translatedHTML.clear();
+    STATE.translatedElementRecords?.clear();
+    STATE.translatedFragmentRecords?.clear();
     // Release any detached/novel generation references left after safe restore.
     STATE.originalAttributes.clear();
     STATE.translatedAttributes.clear();
@@ -297,6 +302,7 @@
     }
     spaObserverRescanCount = 0;
     spaObserverRescanQueued = false;
+    spaObserverAutomaticRetryCount = 0;
     spaObserverSeenUnits = new WeakMap();
     spaObserverPendingUnits = new WeakMap();
     spaObservedRoots = new Set();
@@ -318,6 +324,10 @@
       clearTimeout(spaObserverDebounceTimer);
       spaObserverDebounceTimer = null;
     }
+    if (spaObserverRetryTimer) {
+      clearTimeout(spaObserverRetryTimer);
+      spaObserverRetryTimer = null;
+    }
     if (contentGuardInterval) {
       clearInterval(contentGuardInterval);
       contentGuardInterval = null;
@@ -330,6 +340,7 @@
     spaObserverPauseDepth = 0;
     spaObserverRescanCount = 0;
     spaObserverRescanQueued = false;
+    spaObserverAutomaticRetryCount = 0;
     spaObserverSeenUnits = new WeakMap();
     spaObserverPendingUnits = new WeakMap();
   }
@@ -363,10 +374,12 @@
     const current = translatedTextFingerprint(currentValue);
     const translated = translatedTextFingerprint(translatedValue);
     if (!current || !translated) return false;
-    if (current === translated) return true;
-    const shorter = current.length <= translated.length ? current : translated;
-    const longer = current.length > translated.length ? current : translated;
-    return shorter.length >= 3 && longer.includes(shorter) && shorter.length / longer.length >= 0.8;
+    // Numeric counters and punctuation are removed by the fingerprint above,
+    // so their ordinary live updates still compare exactly. A substring rule
+    // is unsafe here: appending a short English label to a long translated
+    // card also looks like an 80% match, which would incorrectly bless that
+    // novel source as translated and later delete it during restore.
+    return current === translated;
   }
 
   function htmlVisibleText(el, html) {
@@ -425,6 +438,7 @@
   function collectAttributeGuardActions() {
     const repairs = [];
     const refreshes = [];
+    const rescans = [];
     for (const [el, translatedValues] of STATE.translatedAttributes) {
       if (!el?.isConnected) continue;
       for (const [attribute, translatedValue] of translatedValues) {
@@ -441,17 +455,29 @@
         if (currentValue !== translatedValue &&
             isTranslatedTextDerivative(currentValue, translatedValue)) {
           refreshes.push([el, attribute, currentValue]);
+        } else if (currentValue !== translatedValue) {
+          // Property-only updates such as input[type=button].value = 'New'
+          // do not emit an attribute mutation. Keep the novel value untouched,
+          // but explicitly wake the shared observer queue so it can be collected.
+          rescans.push([el, attribute]);
         }
       }
     }
-    return { repairs, refreshes };
+    return { repairs, refreshes, rescans };
   }
 
   function collectHtmlGuardActions({ respectViewport }) {
     const repairs = [];
     const refreshes = [];
     const releases = [];
+    const fragmentParents = new Set(
+      Array.from(STATE.translatedFragmentRecords || [], record => record.parent),
+    );
     for (const [el, savedHTML] of Array.from(STATE.translatedHTML.entries())) {
+      // Fragment generations are repaired/restored at their exact Text nodes.
+      // Whole-parent innerHTML writes can detach nested buttons and other
+      // independently translated fragments, so they never enter this path.
+      if (fragmentParents.has(el)) continue;
       if (!el?.isConnected) {
         STATE.originalHTML.delete(el);
         STATE.translatedHTML.delete(el);
@@ -484,6 +510,34 @@
     return { repairs, refreshes, releases };
   }
 
+  function normalizedFragmentRecordText(record) {
+    return String((record?.textNodes || []).map(node => node?.nodeValue || '').join(' '))
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function collectFragmentGuardRepairs() {
+    const repairs = [];
+    for (const record of Array.from(STATE.translatedFragmentRecords || [])) {
+      if (record?.epoch !== (STATE.translationEpoch || 0) || !record.parent?.isConnected) continue;
+      if (!Array.isArray(record.textNodes) || record.textNodes.length === 0) continue;
+      if (!record.textNodes.every(node => node?.isConnected)) continue;
+      if (!Array.isArray(record.translatedTextValues) ||
+          record.translatedTextValues.length !== record.textNodes.length) continue;
+      const current = normalizedFragmentRecordText(record);
+      const source = String(record.sourceText || '').replace(/\s+/g, ' ').trim();
+      if (current && source && current === source) repairs.push(record);
+    }
+    return repairs;
+  }
+
+  function applyFragmentGuardRepair(record) {
+    record.textNodes.forEach((node, index) => {
+      node.nodeValue = record.translatedTextValues[index];
+      SK.markTranslatedFragmentNode?.(node, record.sourceText || 'guard-fragment-repair');
+    });
+  }
+
   function runContentGuard() {
     if (!STATE.translated) return;
     const {
@@ -496,13 +550,23 @@
     const {
       repairs: attributeRepairs,
       refreshes: attributeRefreshes,
+      rescans: attributeRescans,
     } = collectAttributeGuardActions();
+    const fragmentRepairs = collectFragmentGuardRepairs();
     if (htmlRepairs.length === 0 && htmlRefreshes.length === 0 &&
         attributeRepairs.length === 0 && attributeRefreshes.length === 0 &&
-        htmlReleases.length === 0) return;
+        htmlReleases.length === 0 && fragmentRepairs.length === 0 &&
+        attributeRescans.length === 0) return;
     withSpaObserverPaused(() => {
-      for (const [el, savedHTML] of htmlRepairs) el.innerHTML = savedHTML;
-      for (const [el, currentHTML] of htmlRefreshes) STATE.translatedHTML.set(el, currentHTML);
+      for (const record of fragmentRepairs) applyFragmentGuardRepair(record);
+      for (const [el, savedHTML] of htmlRepairs) {
+        el.innerHTML = savedHTML;
+        SK.refreshTranslatedElementGeneration?.(el, 'guard-repair');
+      }
+      for (const [el, currentHTML] of htmlRefreshes) {
+        STATE.translatedHTML.set(el, currentHTML);
+        SK.refreshTranslatedElementGeneration?.(el, 'guard-refresh');
+      }
       for (const [el, attribute, value] of attributeRepairs) {
         applyTranslatedAttributeValue(el, attribute, value);
       }
@@ -516,13 +580,15 @@
         el.removeAttribute('data-shinkansen-translated');
       }
     });
-    if (htmlReleases.length > 0) scheduleSpaObserverRescan();
+    if (htmlReleases.length > 0 || attributeRescans.length > 0) scheduleSpaObserverRescan();
     sendSpaLog('info', 'guard', 'Content guard restored overwritten translations', {
       html: htmlRepairs.length,
       attributes: attributeRepairs.length,
       refreshedHtmlGeneration: htmlRefreshes.length,
       refreshedAttributeGeneration: attributeRefreshes.length,
+      novelAttributesQueued: attributeRescans.length,
       releasedNovelHtml: htmlReleases.length,
+      fragmentText: fragmentRepairs.length,
     });
   }
 
@@ -539,13 +605,23 @@
     const {
       repairs: attributeRepairs,
       refreshes: attributeRefreshes,
+      rescans: attributeRescans,
     } = collectAttributeGuardActions();
+    const fragmentRepairs = collectFragmentGuardRepairs();
     if (htmlRepairs.length === 0 && htmlRefreshes.length === 0 &&
         attributeRepairs.length === 0 && attributeRefreshes.length === 0 &&
-        htmlReleases.length === 0) return 0;
+        htmlReleases.length === 0 && fragmentRepairs.length === 0 &&
+        attributeRescans.length === 0) return 0;
     withSpaObserverPaused(() => {
-      for (const [el, savedHTML] of htmlRepairs) el.innerHTML = savedHTML;
-      for (const [el, currentHTML] of htmlRefreshes) STATE.translatedHTML.set(el, currentHTML);
+      for (const record of fragmentRepairs) applyFragmentGuardRepair(record);
+      for (const [el, savedHTML] of htmlRepairs) {
+        el.innerHTML = savedHTML;
+        SK.refreshTranslatedElementGeneration?.(el, 'guard-repair');
+      }
+      for (const [el, currentHTML] of htmlRefreshes) {
+        STATE.translatedHTML.set(el, currentHTML);
+        SK.refreshTranslatedElementGeneration?.(el, 'guard-refresh');
+      }
       for (const [el, attribute, value] of attributeRepairs) {
         applyTranslatedAttributeValue(el, attribute, value);
       }
@@ -559,9 +635,9 @@
         el.removeAttribute('data-shinkansen-translated');
       }
     });
-    if (htmlReleases.length > 0) scheduleSpaObserverRescan();
+    if (htmlReleases.length > 0 || attributeRescans.length > 0) scheduleSpaObserverRescan();
     return htmlRepairs.length + htmlRefreshes.length +
-      attributeRepairs.length + attributeRefreshes.length;
+      attributeRepairs.length + attributeRefreshes.length + fragmentRepairs.length;
   };
 
   function closestAcrossOpenRoots(node, selector) {
@@ -639,7 +715,18 @@
     if (spaObserverRescanCount >= SK.SPA_OBSERVER_MAX_RESCANS) return;
 
     const { newRoots } = syncSpaObserverRoots();
-    if (newRoots === 0 && !mutations.some(mutationContainsCandidate)) return;
+    const removedVisibleContent = mutations.some(mutation =>
+      mutation.type === 'childList' && mutation.removedNodes?.length > 0
+    );
+    if (newRoots === 0 && !removedVisibleContent && !mutations.some(mutationContainsCandidate)) return;
+    // A genuine page mutation starts a fresh bounded retry window. Provider
+    // failures themselves do not create DOM mutations because injection is
+    // paused around extension writes.
+    spaObserverAutomaticRetryCount = 0;
+    if (spaObserverRetryTimer) {
+      clearTimeout(spaObserverRetryTimer);
+      spaObserverRetryTimer = null;
+    }
     scheduleSpaObserverRescan();
   }
 
@@ -659,6 +746,10 @@
 
   function unitSignature(unit, source = normalizedUnitText(unit)) {
     return `${unit?.kind || 'element'}|${unit?.attribute || ''}|${source}`;
+  }
+
+  function unitSignatureChannel(unit) {
+    return `${unit?.kind || 'element'}|${unit?.attribute || ''}|`;
   }
 
   function signatureSetFor(map, identity, create) {
@@ -687,6 +778,16 @@
     if (signatures.size === 0) map.delete(identity);
   }
 
+  function releaseOlderGenerationSignatures(map, unit, currentSignature) {
+    const signatures = signatureSetFor(map, unitIdentity(unit), false);
+    if (!signatures || signatures.has(currentSignature)) return;
+    const channel = unitSignatureChannel(unit);
+    for (const signature of Array.from(signatures)) {
+      if (signature.startsWith(channel)) signatures.delete(signature);
+    }
+    if (signatures.size === 0) map.delete(unitIdentity(unit));
+  }
+
   function collectUnseenUnits() {
     const units = [];
     const scanSignatures = new WeakMap();
@@ -707,6 +808,11 @@
         const signature = unitSignature(unit, source);
         if (!source || hasUnitSignature(scanSignatures, unit, signature)) continue;
         addUnitSignature(scanSignatures, unit, signature);
+        // A virtual row may legitimately cycle A → B → A on the same node.
+        // Keep only the current source generation per unit channel; a lifetime
+        // set would suppress the third render forever as a historical duplicate.
+        releaseOlderGenerationSignatures(spaObserverSeenUnits, unit, signature);
+        releaseOlderGenerationSignatures(spaObserverPendingUnits, unit, signature);
         if (hasUnitSignature(spaObserverSeenUnits, unit, signature)) continue;
         if (hasUnitSignature(spaObserverPendingUnits, unit, signature)) continue;
         units.push(unit);
@@ -717,7 +823,6 @@
 
   function scheduleSpaObserverRescan() {
     if (!STATE.translated) return;
-    if (Number.isFinite(STATE.remainingUnitBudget) && STATE.remainingUnitBudget <= 0) return;
     if (spaObserverRescanInFlight) {
       spaObserverRescanQueued = true;
       return;
@@ -753,24 +858,11 @@
     try {
       syncSpaObserverRoots();
       let newUnits = collectUnseenUnits();
-      if (newUnits.length === 0) return;
-      if (Number.isFinite(STATE.remainingUnitBudget)) {
-        const remainingBudget = Math.max(0, Math.floor(STATE.remainingUnitBudget));
-        if (remainingBudget === 0) {
-          sendSpaLog('info', 'spa', 'SPA observer: page translation unit budget exhausted', {
-            residual: newUnits.length,
-          });
-          return;
-        }
-        if (newUnits.length > remainingBudget) {
-          sendSpaLog('info', 'spa', 'SPA observer limited by remaining page unit budget', {
-            found: newUnits.length,
-            remainingBudget,
-          });
-          newUnits = newUnits.slice(0, remainingBudget);
-        }
+      if (newUnits.length === 0) {
+        SK.refreshCurrentCoverage?.();
+        SK.reportFrameState?.();
+        return;
       }
-
       const configuredLimit = Number(SK.SPA_OBSERVER_MAX_UNITS);
       const batchLimit = Number.isFinite(configuredLimit) && configuredLimit > 0
         ? Math.max(1, Math.floor(configuredLimit))
@@ -811,14 +903,23 @@
             },
           });
           const failures = Array.isArray(result?.failures) ? result.failures : [];
+          const attemptedIndexes = Array.isArray(result?.attemptedIndexes)
+            ? result.attemptedIndexes
+              .map(index => Number(index))
+              .filter(index => Number.isInteger(index) && index >= 0 && index < batch.length)
+            : Array.from({ length: Math.max(0, Number(result?.total) || 0) }, (_, index) => index);
+          const attemptedIndexSet = new Set(attemptedIndexes);
           const failedIndexes = new Set();
           for (const failure of failures) {
             const failureStart = Number.isFinite(Number(failure?.start)) ? Number(failure.start) : 0;
             const failureCount = Math.max(1, Number(failure?.count) || 1);
-            for (let i = 0; i < failureCount; i++) failedIndexes.add(failureStart + i);
+            for (let i = 0; i < failureCount; i++) {
+              const originalIndex = attemptedIndexes[failureStart + i];
+              if (originalIndex !== undefined) failedIndexes.add(originalIndex);
+            }
           }
           const done = Math.max(0, Number(result?.done) || 0);
-          const attempted = Math.max(0, Math.min(batch.length, Number(result?.total) || 0));
+          const attempted = attemptedIndexes.length;
           const budgetSkipped = Math.max(0, Math.min(
             batch.length - attempted,
             Number(result?.skippedByBudget) || 0,
@@ -828,7 +929,7 @@
 
           pendingEntries.forEach((entry, index) => {
             deleteUnitSignature(spaObserverPendingUnits, entry.unit, entry.signature);
-            if (index >= attempted) {
+            if (!attemptedIndexSet.has(index)) {
               // Budget-blocked units stay visible to the coverage audit but do
               // not churn the provider queue until a fresh translation session.
               addUnitSignature(spaObserverSeenUnits, entry.unit, entry.signature);
@@ -853,7 +954,6 @@
           });
         }
         processed += batch.length;
-        if (STATE.remainingUnitBudget <= 0) break;
       }
 
       if (!STATE.translated) return;
@@ -866,8 +966,27 @@
       if (totalBudgetSkipped > 0) {
         SK.showToast('error', `已达到本页翻译段落上限，${totalBudgetSkipped} 段未发送`, { stopTimer: true });
       } else if (totalFailed > 0) {
-        SK.showToast('error', `新内容翻译部分失败:${totalFailed} / ${newUnits.length} 段`, { stopTimer: true });
+        const maxAutomaticRetries = Math.max(
+          0,
+          Number(SK.SPA_OBSERVER_MAX_AUTOMATIC_RETRIES) || 0,
+        );
+        if (spaObserverAutomaticRetryCount < maxAutomaticRetries && !spaObserverRescanQueued) {
+          spaObserverAutomaticRetryCount++;
+          const retryBaseMs = Math.max(1, Number(SK.SPA_OBSERVER_RETRY_BASE_MS) || 750);
+          const retryDelay = retryBaseMs * (2 ** (spaObserverAutomaticRetryCount - 1));
+          if (spaObserverRetryTimer) clearTimeout(spaObserverRetryTimer);
+          spaObserverRetryTimer = setTimeout(() => {
+            spaObserverRetryTimer = null;
+            if (STATE.translated) scheduleSpaObserverRescan();
+          }, retryDelay);
+          SK.showToast('loading', `新内容翻译暂时失败，正在重试 ${spaObserverAutomaticRetryCount} / ${maxAutomaticRetries}`, {
+            stopTimer: false,
+          });
+        } else {
+          SK.showToast('error', `新内容翻译部分失败:${totalFailed} / ${newUnits.length} 段`, { stopTimer: true });
+        }
       } else if (totalDone > 0) {
+        spaObserverAutomaticRetryCount = 0;
         SK.showToast('success', `已翻译 ${totalDone} 段新内容`, { progress: 1, stopTimer: true, autoHideMs: 2000 });
       }
     } finally {

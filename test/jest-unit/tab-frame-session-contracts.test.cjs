@@ -63,19 +63,21 @@ describe('all-frame state rebuild and shared budget source contracts', () => {
       'SK.translateDynamicUnits = async function translateDynamicUnits',
       '// ─── v1.4.0: Google Translate 翻譯整頁',
     );
-    const claimIndex = dynamicBody.indexOf('await claimTabUnitBudget(units.length, null)');
-    const sliceIndex = dynamicBody.indexOf('units.slice(0, budgetClaim.granted)');
+    const claimIndex = dynamicBody.indexOf('await claimTabUnitBudget(unreservedEntries.length, null)');
+    const reserveIndex = dynamicBody.indexOf('reserveDynamicBudget(entry.unit, entry.signature)');
+    const sliceIndex = dynamicBody.indexOf('const effectiveUnits = attemptedEntries.map(entry => entry.unit)');
     const routeIndex = dynamicBody.indexOf('const route = STATE.translationRoute');
     const googleIndex = dynamicBody.indexOf('await SK.translateUnitsGoogle');
     const llmIndex = dynamicBody.indexOf('await SK.translateUnits(effectiveUnits');
 
     expect(claimIndex).toBeGreaterThanOrEqual(0);
+    expect(reserveIndex).toBeGreaterThan(claimIndex);
     expect(sliceIndex).toBeGreaterThan(claimIndex);
     expect(routeIndex).toBeGreaterThan(sliceIndex);
     expect(googleIndex).toBeGreaterThan(routeIndex);
     expect(llmIndex).toBeGreaterThan(routeIndex);
     expect(dynamicBody).toMatch(
-      /if \(effectiveUnits\.length === 0\) \{\s*return \{ done: 0, total: 0, failures: \[\], skippedByBudget \};\s*\}/,
+      /if \(effectiveUnits\.length === 0\) \{\s*return \{ done: 0, total: 0, failures: \[\], skippedByBudget, attemptedIndexes \};\s*\}/,
     );
   });
 });

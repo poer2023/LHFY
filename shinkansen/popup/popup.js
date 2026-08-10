@@ -30,15 +30,21 @@ function renderCoverage(stats) {
   const truncated = Math.max(0, Number(stats.truncated) || 0);
   const integrityWarnings = Math.max(0, Number(stats.integrityWarnings) || 0);
   const residualEligible = Math.max(0, Number(stats.residualEligible) || 0);
+  const hasCurrentDomAudit = Number.isFinite(Number(stats.translatedEligible));
+  const translatedEligible = hasCurrentDomAudit
+    ? Math.max(0, Number(stats.translatedEligible) || 0)
+    : done;
   const inaccessibleFrameCount = Math.max(0, Number(stats.inaccessibleFrameCount) || 0);
-  // total already includes initial failed/truncated units, and the residual
-  // audit normally rediscovers those same nodes. Count each observable unit
-  // once instead of depressing coverage by adding both reason and residual.
-  const observableTotal = Math.max(total, done + residualEligible);
+  // Prefer a current-DOM audit over lifetime attempt counters. Dynamic pages
+  // routinely detach translated cards and reuse their nodes; historical done
+  // must not remain in the numerator after that generation disappears.
+  const observableTotal = hasCurrentDomAudit
+    ? translatedEligible + residualEligible
+    : Math.max(total, done + residualEligible);
   const percent = observableTotal > 0
-    ? Math.min(100, Math.round((done / observableTotal) * 100))
+    ? Math.min(100, Math.round((translatedEligible / observableTotal) * 100))
     : 0;
-  $('coverage-value').textContent = `${done} / ${observableTotal} 段 · ${percent}%`;
+  $('coverage-value').textContent = `${translatedEligible} / ${observableTotal} 段 · ${percent}%`;
 
   const details = [];
   if (failed > 0) details.push(`${failed} 段未成功`);
