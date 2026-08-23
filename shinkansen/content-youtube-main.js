@@ -16,6 +16,39 @@
 (function () {
   const TIMEDTEXT_RE = /\/api\/timedtext/;
   const CAPTION_EVENT = 'shinkansen-yt-captions';
+  const CAPTION_REPLAY_REQUEST = 'shinkansen-yt-request-captions';
+  let latestCaptionPayload = null;
+
+  function getVideoId(url) {
+    try {
+      return new URL(url, location.href).searchParams.get('v') || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function emitCaptions(url, responseText, replayed = false) {
+    if (!responseText) return;
+    const payload = {
+      url,
+      responseText,
+      videoId: getVideoId(url),
+      replayed,
+    };
+    if (!replayed) latestCaptionPayload = payload;
+    window.dispatchEvent(new CustomEvent(CAPTION_EVENT, { detail: payload }));
+  }
+
+  // MAIN world 在 document_start 就能攔到字幕，但 isolated world 要到
+  // document_idle 才開始監聽。保留最近一條完整字幕回應，讓字幕模組啟動時
+  // 主動重播；否則首個 timedtext 請求若太早完成，翻譯只能等下一次 CC 重載。
+  window.addEventListener(CAPTION_REPLAY_REQUEST, (event) => {
+    if (!latestCaptionPayload) return;
+    const requestedVideoId = event.detail?.videoId || getVideoId(location.href);
+    if (requestedVideoId && latestCaptionPayload.videoId
+        && requestedVideoId !== latestCaptionPayload.videoId) return;
+    emitCaptions(latestCaptionPayload.url, latestCaptionPayload.responseText, true);
+  });
 
   // ─── XMLHttpRequest monkey-patch ──────────────────────────
   // YouTube 播放器用 XHR 抓字幕，攔截 open() 記錄 URL，
@@ -35,9 +68,7 @@
     if (TIMEDTEXT_RE.test(url)) {
       this.addEventListener('readystatechange', function () {
         if (this.readyState === 4 && this.status === 200 && this.responseText) {
-          window.dispatchEvent(new CustomEvent(CAPTION_EVENT, {
-            detail: { url, responseText: this.responseText },
-          }));
+          emitCaptions(url, this.responseText);
         }
       });
     }
@@ -57,9 +88,7 @@
       try {
         response.clone().text().then(text => {
           if (text) {
-            window.dispatchEvent(new CustomEvent(CAPTION_EVENT, {
-              detail: { url, responseText: text },
-            }));
+            emitCaptions(url, text);
           }
         }).catch(() => {});
       } catch (_) {}

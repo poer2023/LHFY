@@ -111,6 +111,10 @@
   function isInsideExcludedContainer(el) {
     let cur = el;
     while (cur && cur !== document.body) {
+      // YouTube 字幕由 content-youtube.js 的时间窗口通道独占处理。普通网页翻译
+      // 若扫到播放器当下的一帧，只会留下短暂中文并与动态字幕互相覆盖，造成
+      // “看似翻过、字幕模块其实没启动”的假象。
+      if (cur.matches?.('.ytp-caption-window-container, .ytp-caption-segment')) return true;
       const tag = cur.tagName;
       if (tag && SK.SEMANTIC_CONTAINER_EXCLUDE_TAGS.has(tag)) return true;
       const role = cur.getAttribute && cur.getAttribute('role');

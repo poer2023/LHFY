@@ -5,14 +5,14 @@
 // 載入順序：必須在 content.js 之前、content-ns.js 之後
 // 外部介面：SK.YT（狀態物件）、SK.translateYouTubeSubtitles、SK.stopYouTubeTranslation、SK.isYouTubePage
 //
-// 核心設計（v1.3.12）：
+// 核心設計（v1.0.8）：
 //   1. content-youtube-main.js（MAIN world）XHR monkey-patch 攔截 YouTube 播放器自己的
 //      /api/timedtext 請求，取得含 POT 的完整 response，以 shinkansen-yt-captions CustomEvent
 //      傳入 isolated world → rawSegments[{text,normText,startMs}]
-//   2. 按時間視窗翻譯（預設 30 秒一批），video.timeupdate 驅動觸發下一批
-//   3. 在剩餘時間 < lookaheadS（預設 10 秒）時提前翻譯下一批
-//   4. observer 提前啟動，支援 on-the-fly 備援（XHR 尚未到來時逐條即時翻譯）
-//   5. 字幕翻譯設定（prompt/temperature/windowSizeS/lookaheadS）從 ytSubtitle settings 讀取
+//   2. 暂停播放器并隐藏原字幕，把整轨字幕并行翻译到 staging map
+//   3. 只有全部批次成功后才原子发布 captionMap、启动 observer 并恢复播放
+//   4. 任一批次失败则零发布并恢复原字幕；全轨模式完全禁用逐句 on-the-fly
+//   5. 字幕翻译设置（prompt / temperature / model / engine）从 ytSubtitle settings 读取
 
 (function(SK) {
 
@@ -65,6 +65,7 @@
     _debugEl.textContent = [
       '🔍 LHFY 字幕 Debug',
       `active      : ${YT.active}`,
+      `full track  : ${YT.fullTrackState} ${YT.fullTrackCompleted}/${YT.fullTrackTotal}`,
       `translating : ${YT.translatingWindows.size > 0}（${YT.translatingWindows.size} 窗口）`,
       `speed       : ${speed}`,
       `rawSegments : ${YT.rawSegments.length} 条（覆盖 ${Math.round(maxMs/1000)}s）`,
@@ -211,6 +212,7 @@
   // ─── 狀態 ──────────────────────────────────────────────────
   SK.YT = {
     captionMap:       new Map(),   // normText(原文) → 譯文
+    captionAliasMap:  new Map(),   // YouTube 滚动字幕部分前缀 → 完整 raw segment key
     rawSegments:      [],          // [{text, normText, startMs}] sorted by startMs
     pendingQueue:     new Map(),   // on-the-fly 備案：normText → [DOM element]
     observer:         null,
@@ -237,6 +239,26 @@
     firstBatchSize:           8,   // v1.2.50: 最近一次視窗實際使用的首批大小（debug 用）
     lastLeadMs:               0,   // v1.2.50: 最近一次視窗起點距影片位置的 ms（負數=緊急）
     _firstCacheHitLogged:     false, // v1.2.51: 本 session 是否已記錄第一次 cache hit
+    fullTrackState:          'idle', // idle | waiting-captions | translating | ready | error
+    fullTrackPromise:         null,
+    fullTrackRunId:              0,
+    fullTrackCompleted:          0,
+    fullTrackTotal:              0,
+    initialBufferCompleted:      0,
+    initialBufferTotal:          0,
+    initialBufferStartMs:        0,
+    initialBufferEndMs:          0,
+    publishedRangeStartMs:       0,
+    publishedRangeEndMs:         0,
+    backgroundCompleted:         0,
+    backgroundTotal:             0,
+    backgroundPromise:        null,
+    boundaryPaused:          false,
+    resumeAfterBackground:   false,
+    timelineOverlayEl:        null,
+    timelineRenderTimer:      null,
+    resumeAfterFullTrack:    false,
+    pretranslationPlayGuard: null,
   };
 
   // ─── 工具 ──────────────────────────────────────────────────
@@ -284,8 +306,16 @@
       // preserveLineBreaks 開啟時，同一 event 的多行共用 groupId，供整組送翻
       const lines = full.split('\n').map(l => l.trim()).filter(Boolean);
       const groupId = lines.length > 1 ? groupCounter++ : null;
+      const startMs = ev.tStartMs || 0;
+      const durationMs = Number(ev.dDurationMs) || 0;
       for (const line of lines) {
-        segments.push({ text: line, normText: normText(line), startMs: ev.tStartMs || 0, groupId });
+        segments.push({
+          text: line,
+          normText: normText(line),
+          startMs,
+          endMs: durationMs > 0 ? startMs + durationMs : 0,
+          groupId,
+        });
       }
     }
     return segments.sort((a, b) => a.startMs - b.startMs);
@@ -302,7 +332,15 @@
       if (!t) continue;
       const begin = el.getAttribute('begin') || '0';
       const startMs = begin.includes(':') ? parseTimeToMs(begin) : parseInt(begin, 10) || 0;
-      segments.push({ text: t, normText: normText(t), startMs });
+      const end = el.getAttribute('end');
+      const dur = el.getAttribute('dur');
+      let endMs = 0;
+      if (end) endMs = end.includes(':') ? parseTimeToMs(end) : parseInt(end, 10) || 0;
+      if (!endMs && dur) {
+        const durationMs = dur.includes(':') ? parseTimeToMs(dur) : parseInt(dur, 10) || 0;
+        endMs = startMs + durationMs;
+      }
+      segments.push({ text: t, normText: normText(t), startMs, endMs });
     }
     return segments.sort((a, b) => a.startMs - b.startMs);
   }
@@ -316,6 +354,23 @@
     return [];
   }
 
+  function ensureSegmentTimings(segments) {
+    const sorted = [...segments].sort((a, b) => a.startMs - b.startMs);
+    for (let i = 0; i < sorted.length; i++) {
+      const segment = sorted[i];
+      if (Number.isFinite(segment.endMs) && segment.endMs > segment.startMs) continue;
+      let nextStart = 0;
+      for (let j = i + 1; j < sorted.length; j++) {
+        if (sorted[j].startMs > segment.startMs) {
+          nextStart = sorted[j].startMs;
+          break;
+        }
+      }
+      segment.endMs = nextStart || segment.startMs + 3000;
+    }
+    return sorted;
+  }
+
   // ─── v1.3.12: MAIN world XHR 攔截結果接收 ────────────────────
   // content-youtube-main.js 的 monkey-patch 攔截 YouTube 播放器自己的 /api/timedtext 請求，
   // 把 responseText 以 CustomEvent 傳進 isolated world。
@@ -325,10 +380,23 @@
   // 都會得到 HTTP 200 但 body 為空——必須由播放器自己帶 POT 發出請求，我們攔截它的 response。
 
   window.addEventListener('shinkansen-yt-captions', async (e) => {
-    const { url, responseText } = e.detail || {};
+    const { url, responseText, videoId: eventVideoId, replayed = false } = e.detail || {};
     if (!responseText) return;
 
-    const segments = parseCaptionResponse(responseText);
+    const currentVideoId = getVideoIdFromUrl();
+    let payloadVideoId = eventVideoId || null;
+    if (!payloadVideoId && url) {
+      try { payloadVideoId = new URL(url, location.href).searchParams.get('v') || null; }
+      catch (_) {}
+    }
+    if (currentVideoId && payloadVideoId && currentVideoId !== payloadVideoId) {
+      SK.sendLog('info', 'youtube', 'ignored stale caption payload', {
+        currentVideoId, payloadVideoId, replayed,
+      });
+      return;
+    }
+
+    const segments = ensureSegmentTimings(parseCaptionResponse(responseText));
     if (segments.length === 0) return;
 
     const YT = SK.YT;
@@ -337,20 +405,14 @@
     SK.sendLog('info', 'youtube', 'XHR captions captured', {
       segmentCount: segments.length,
       lastMs,
+      replayed,
       urlSnippet: url ? url.substring(url.indexOf('/api/timedtext'), Math.min(url.length, url.indexOf('/api/timedtext') + 60)) : '',
     });
 
     if (YT.active) {
-      // translateYouTubeSubtitles 已啟動但在等待（rawSegments 剛被填入）
-      // 直接觸發當前視窗的翻譯
-      const video = document.querySelector('video');
-      const currentMs = video ? Math.floor(video.currentTime * 1000) : 0;
-      const config = YT.config || await getYtConfig();
-      const windowSizeMs = (config.windowSizeS || 30) * 1000;
-      const windowStartMs = Math.floor(currentMs / windowSizeMs) * windowSizeMs;
-      _debugUpdate(`XHR 拦截 ${segments.length} 条字幕（至 ${Math.round(lastMs / 1000)}s），开始翻译`);
-      showCaptionStatus('翻译中…');
-      translateWindowFrom(windowStartMs);
+      // 完整 timedtext 到达后启动全轨预翻译；重复事件复用同一个 Promise。
+      _debugUpdate(`XHR 拦截 ${segments.length} 条完整字幕（至 ${Math.round(lastMs / 1000)}s），开始全轨预翻译`);
+      beginFullTrackTranslation();
     }
   });
 
@@ -384,7 +446,12 @@
 
   function buildTranslationUnits(segs, preserve) {
     if (!preserve) {
-      return segs.map(s => ({ text: s.text, keys: [s.normText] }));
+      return segs.map(s => ({
+        text: s.text,
+        keys: [s.normText],
+        startMs: s.startMs,
+        endMs: s.endMs,
+      }));
     }
     const units = [];
     let i = 0;
@@ -398,14 +465,495 @@
           group.push(segs[j]);
           j++;
         }
-        units.push({ text: group.map(s => s.text).join(' '), keys: group.map(s => s.normText) });
+        units.push({
+          text: group.map(s => s.text).join(' '),
+          keys: group.map(s => s.normText),
+          startMs: Math.min(...group.map(s => s.startMs || 0)),
+          endMs: Math.max(...group.map(s => s.endMs || s.startMs || 0)),
+        });
         i = j;
       } else {
-        units.push({ text: seg.text, keys: [seg.normText] });
+        units.push({
+          text: seg.text,
+          keys: [seg.normText],
+          startMs: seg.startMs,
+          endMs: seg.endMs,
+        });
         i++;
       }
     }
     return units;
+  }
+
+  // ─── 两级时间轴：30 秒首缓冲 + 后台整轨原子接入 ──────────────
+
+  const FULL_TRACK_BATCH_SIZE = 12;
+  const INITIAL_BUFFER_MS = 30_000;
+  const INITIAL_BUFFER_CONCURRENCY = 4;
+  const FULL_TRACK_CONCURRENCY = 8;
+  const BOUNDARY_GUARD_MS = 750;
+  const FULL_TRACK_CAPTION_HIDE_STYLE_ID = '__sk-yt-full-track-hide';
+  const TIMELINE_OVERLAY_ID = '__sk-yt-timeline-overlay';
+
+  function setNativeCaptionsHidden(hidden) {
+    let style = document.getElementById(FULL_TRACK_CAPTION_HIDE_STYLE_ID);
+    if (hidden) {
+      if (!style) {
+        style = document.createElement('style');
+        style.id = FULL_TRACK_CAPTION_HIDE_STYLE_ID;
+        style.textContent = `
+          .ytp-caption-window-container .caption-window,
+          .ytp-caption-window-container .ytp-caption-segment {
+            visibility: hidden !important;
+          }
+        `;
+        (document.head || document.documentElement).appendChild(style);
+      }
+    } else {
+      style?.remove();
+    }
+  }
+
+  function holdPlaybackForFullTrack() {
+    const YT = SK.YT;
+    attachVideoListener();
+    const video = YT.videoEl || document.querySelector('video');
+    setNativeCaptionsHidden(true);
+    if (!video) return;
+
+    if (!video.paused) YT.resumeAfterFullTrack = true;
+    if (!YT.pretranslationPlayGuard) {
+      YT.pretranslationPlayGuard = () => {
+        if (!YT.active
+            || (!['waiting-captions', 'initial-translating'].includes(YT.fullTrackState)
+                && !YT.boundaryPaused)) return;
+        YT.resumeAfterFullTrack = true;
+        queueMicrotask(() => {
+          if (!video.paused) video.pause();
+        });
+      };
+      video.addEventListener('play', YT.pretranslationPlayGuard);
+    }
+    if (!video.paused) video.pause();
+  }
+
+  function releasePlaybackAfterFullTrack({ resume = true, revealNative = true } = {}) {
+    const YT = SK.YT;
+    const video = YT.videoEl || document.querySelector('video');
+    if (video && YT.pretranslationPlayGuard) {
+      video.removeEventListener('play', YT.pretranslationPlayGuard);
+    }
+    YT.pretranslationPlayGuard = null;
+    setNativeCaptionsHidden(!revealNative);
+    const shouldResume = resume && YT.resumeAfterFullTrack;
+    YT.resumeAfterFullTrack = false;
+    if (shouldResume && video?.paused) video.play().catch(() => {});
+  }
+
+  function renderInitialBufferProgress() {
+    const YT = SK.YT;
+    const percent = YT.initialBufferTotal > 0
+      ? Math.min(100, Math.round((YT.initialBufferCompleted / YT.initialBufferTotal) * 100))
+      : 0;
+    showCaptionStatus(`正在准备前 30 秒字幕 ${percent}%…`);
+    _debugUpdate(`首缓冲 ${YT.initialBufferCompleted}/${YT.initialBufferTotal}（${percent}%）`);
+  }
+
+  function backgroundProgressPercent() {
+    const YT = SK.YT;
+    return YT.backgroundTotal > 0
+      ? Math.min(100, Math.round((YT.backgroundCompleted / YT.backgroundTotal) * 100))
+      : 100;
+  }
+
+  function ensureTimelineOverlay() {
+    const YT = SK.YT;
+    const container = document.querySelector('.ytp-caption-window-container')
+      || document.querySelector('#movie_player');
+    if (!container) return null;
+    let overlay = document.getElementById(TIMELINE_OVERLAY_ID);
+    if (overlay && overlay.parentElement !== container) overlay.remove();
+    if (!overlay || !document.contains(overlay)) {
+      overlay = document.createElement('div');
+      overlay.id = TIMELINE_OVERLAY_ID;
+      overlay.setAttribute('aria-live', 'off');
+      Object.assign(overlay.style, {
+        position: 'absolute',
+        left: '50%',
+        bottom: '8%',
+        transform: 'translateX(-50%)',
+        zIndex: '100',
+        maxWidth: '92%',
+        padding: '0.08em 0.35em',
+        background: 'rgba(8, 8, 8, 0.78)',
+        color: '#fff',
+        fontFamily: '"YouTube Noto", Roboto, Arial, Helvetica, sans-serif',
+        fontSize: 'clamp(18px, 3.2vw, 46px)',
+        lineHeight: '1.35',
+        textAlign: 'center',
+        whiteSpace: 'pre-line',
+        pointerEvents: 'none',
+        display: 'none',
+      });
+      container.appendChild(overlay);
+    }
+    YT.timelineOverlayEl = overlay;
+    return overlay;
+  }
+
+  function renderTimelineFrame() {
+    const YT = SK.YT;
+    if (!YT.active) return;
+    setNativeCaptionsHidden(true);
+    const overlay = ensureTimelineOverlay();
+    const video = YT.videoEl || document.querySelector('video');
+    if (!overlay || !video || YT.captionMap.size === 0) {
+      if (overlay) overlay.style.display = 'none';
+      return;
+    }
+
+    const currentMs = video.currentTime * 1000;
+    const activeSegments = [];
+    for (const segment of YT.rawSegments) {
+      if (segment.startMs > currentMs + 150) break;
+      if ((segment.endMs || segment.startMs + 3000) <= currentMs - 100) continue;
+      activeSegments.push(segment);
+    }
+    // YouTube 滚动字幕可能让前后两个累计事件短暂重叠。只渲染最新事件的
+    // 完整译文帧，避免同时显示“上一句译文 + 下一段原文/部分句”。
+    const frameStartMs = activeSegments.length > 0
+      ? Math.max(...activeSegments.map(segment => segment.startMs || 0))
+      : -1;
+    const translations = [];
+    const seen = new Set();
+    for (const segment of activeSegments) {
+      if ((segment.startMs || 0) !== frameStartMs) continue;
+      if (!YT.captionMap.has(segment.normText)) continue;
+      const translated = YT.captionMap.get(segment.normText);
+      if (!translated || seen.has(translated)) continue;
+      seen.add(translated);
+      translations.push(translated);
+    }
+
+    if (translations.length === 0) {
+      overlay.textContent = '';
+      overlay.style.display = 'none';
+      return;
+    }
+    overlay.textContent = translations.join('\n');
+    overlay.style.display = 'block';
+    if (!YT._firstCacheHitLogged) {
+      YT._firstCacheHitLogged = true;
+      SK.sendLog('info', 'youtube', 'first complete translated timeline frame visible', {
+        videoNowMs: Math.round(currentMs),
+        lines: translations.length,
+        captionMapSize: YT.captionMap.size,
+      });
+    }
+  }
+
+  function stopTimelineRenderer() {
+    const YT = SK.YT;
+    if (YT.timelineRenderTimer) clearInterval(YT.timelineRenderTimer);
+    YT.timelineRenderTimer = null;
+    YT.timelineOverlayEl?.remove();
+    YT.timelineOverlayEl = null;
+  }
+
+  function maybeGuardPublishedBoundary() {
+    const YT = SK.YT;
+    if (!YT.active || !['background-translating', 'background-error'].includes(YT.fullTrackState)) return;
+    const video = YT.videoEl || document.querySelector('video');
+    if (!video) return;
+    const currentMs = video.currentTime * 1000;
+    const insidePublishedRange = currentMs >= YT.publishedRangeStartMs - 250
+      && currentMs < YT.publishedRangeEndMs - BOUNDARY_GUARD_MS;
+
+    if (!insidePublishedRange) {
+      if (!YT.boundaryPaused) {
+        YT.resumeAfterBackground = !video.paused;
+        YT.boundaryPaused = true;
+      }
+      if (!video.paused) video.pause();
+      const message = YT.fullTrackState === 'background-error'
+        ? '剩余字幕翻译失败，请关闭后重新开启字幕翻译'
+        : `正在补齐剩余字幕 ${backgroundProgressPercent()}%…`;
+      showCaptionStatus(message);
+      return;
+    }
+
+    if (YT.boundaryPaused) {
+      const shouldResume = YT.resumeAfterBackground;
+      YT.boundaryPaused = false;
+      YT.resumeAfterBackground = false;
+      hideCaptionStatus();
+      if (shouldResume && video.paused) video.play().catch(() => {});
+    }
+  }
+
+  function startTimelineRenderer() {
+    const YT = SK.YT;
+    stopTimelineRenderer();
+    setNativeCaptionsHidden(true);
+    ensureTimelineOverlay();
+    renderTimelineFrame();
+    YT.timelineRenderTimer = setInterval(() => {
+      if (!YT.active) return;
+      renderTimelineFrame();
+      maybeGuardPublishedBoundary();
+    }, 100);
+  }
+
+  async function requestFullTrackBatch(batchUnits, config, runId) {
+    const YT = SK.YT;
+    const msgType = config.engine === 'google'
+      ? 'TRANSLATE_SUBTITLE_BATCH_GOOGLE'
+      : 'TRANSLATE_SUBTITLE_BATCH';
+    let lastError = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      if (!YT.active || YT.fullTrackRunId !== runId) return null;
+      try {
+        const res = await browser.runtime.sendMessage({
+          type: msgType,
+          payload: { texts: batchUnits.map(unit => unit.text), glossary: null },
+        });
+        if (!res?.ok) throw new Error(res?.error || '翻译失败');
+        if (!Array.isArray(res.result)
+            || res.result.length !== batchUnits.length
+            || res.result.some(item => !item)) {
+          throw new Error(`字幕返回段数异常：预期 ${batchUnits.length}，实际 ${Array.isArray(res.result) ? res.result.length : 0}`);
+        }
+        _logWindowUsage(batchUnits.length, res.usage);
+        return res.result;
+      } catch (err) {
+        lastError = err;
+        if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 800 * attempt));
+      }
+    }
+    throw lastError || new Error('字幕批次翻译失败');
+  }
+
+  async function translateUnitSet(units, config, runId, { concurrency, onProgress }) {
+    const batches = [];
+    for (let i = 0; i < units.length; i += FULL_TRACK_BATCH_SIZE) {
+      batches.push(units.slice(i, i + FULL_TRACK_BATCH_SIZE));
+    }
+    const stagingMap = new Map();
+    let cursor = 0;
+    let firstError = null;
+    const worker = async () => {
+      const YT = SK.YT;
+      while (!firstError && YT.active && YT.fullTrackRunId === runId) {
+        const batchIndex = cursor++;
+        if (batchIndex >= batches.length) return;
+        const batchUnits = batches[batchIndex];
+        try {
+          const translations = await requestFullTrackBatch(batchUnits, config, runId);
+          if (!translations || !YT.active || YT.fullTrackRunId !== runId) return;
+          for (let i = 0; i < batchUnits.length; i++) {
+            const unit = batchUnits[i];
+            const rawTranslation = translations[i];
+            if (unit.keys.length === 1) {
+              stagingMap.set(unit.keys[0], rawTranslation);
+            } else {
+              const merged = rawTranslation.replace(/\\n/g, ' ').replace(/\n/g, ' ').trim();
+              stagingMap.set(unit.keys[0], merged);
+              for (let k = 1; k < unit.keys.length; k++) stagingMap.set(unit.keys[k], '');
+            }
+          }
+          onProgress(batchUnits.length);
+        } catch (err) {
+          firstError = err;
+        }
+      }
+    };
+
+    await Promise.all(Array.from(
+      { length: Math.min(concurrency, batches.length) },
+      () => worker(),
+    ));
+    if (firstError) throw firstError;
+    return stagingMap;
+  }
+
+  async function translateRemainingTrack(runId, remainingUnits, config, timelineEndMs) {
+    const YT = SK.YT;
+    if (remainingUnits.length === 0) {
+      YT.fullTrackState = 'ready';
+      YT.publishedRangeStartMs = 0;
+      YT.publishedRangeEndMs = timelineEndMs;
+      return true;
+    }
+
+    YT.fullTrackState = 'background-translating';
+    YT.backgroundCompleted = 0;
+    YT.backgroundTotal = remainingUnits.length;
+    const backgroundMap = await translateUnitSet(remainingUnits, config, runId, {
+      concurrency: FULL_TRACK_CONCURRENCY,
+      onProgress: count => {
+        YT.backgroundCompleted += count;
+        YT.fullTrackCompleted = YT.initialBufferCompleted + YT.backgroundCompleted;
+        _debugUpdate(`后台全轨 ${YT.backgroundCompleted}/${YT.backgroundTotal}（${backgroundProgressPercent()}%）`);
+        if (YT.boundaryPaused) showCaptionStatus(`正在补齐剩余字幕 ${backgroundProgressPercent()}%…`);
+      },
+    });
+    if (!YT.active || YT.fullTrackRunId !== runId) return false;
+    if (YT.backgroundCompleted !== YT.backgroundTotal) {
+      throw new Error(`剩余字幕未完整：预期 ${YT.backgroundTotal}，实际 ${YT.backgroundCompleted}`);
+    }
+
+    // 后台全轨也只在全部成功后一次性合并，不逐句改变可见时间轴。
+    const mergedMap = new Map(YT.captionMap);
+    for (const [key, value] of backgroundMap) mergedMap.set(key, value);
+    YT.captionMap = mergedMap;
+    YT.captionAliasMap = new Map();
+    YT.fullTrackState = 'ready';
+    YT.publishedRangeStartMs = 0;
+    YT.publishedRangeEndMs = timelineEndMs;
+    YT.translatedUpToMs = timelineEndMs;
+    YT.captionMapCoverageUpToMs = timelineEndMs;
+    hideCaptionStatus();
+    const video = YT.videoEl || document.querySelector('video');
+    const shouldResume = YT.boundaryPaused && YT.resumeAfterBackground;
+    YT.boundaryPaused = false;
+    YT.resumeAfterBackground = false;
+    renderTimelineFrame();
+    if (shouldResume && video?.paused) video.play().catch(() => {});
+    SK.sendLog('info', 'youtube', 'background full track ready; timeline merged atomically', {
+      videoId: YT.videoId,
+      units: YT.fullTrackTotal,
+      captionMapSize: YT.captionMap.size,
+      elapsedMs: Date.now() - YT.sessionStartTime,
+    });
+    return true;
+  }
+
+  async function pretranslateFullTrack(runId) {
+    const YT = SK.YT;
+    const config = YT.config || await getYtConfig();
+    YT.rawSegments = ensureSegmentTimings(YT.rawSegments);
+    const video = YT.videoEl || document.querySelector('video');
+    const currentMs = Math.max(0, (video?.currentTime || 0) * 1000);
+    const timelineEndMs = Math.max(...YT.rawSegments.map(s => s.endMs || s.startMs + 3000));
+    const bufferStartMs = Math.max(0, currentMs - 1500);
+    const bufferEndMs = Math.min(timelineEndMs, currentMs + INITIAL_BUFFER_MS);
+    const allUnits = buildTranslationUnits(YT.rawSegments, true);
+    if (allUnits.length === 0) throw new Error('没有可翻译的字幕内容');
+    const initialCandidates = allUnits.filter(unit =>
+      (unit.startMs || 0) < bufferEndMs && (unit.endMs || unit.startMs + 3000) > bufferStartMs
+    );
+    const initialSet = new Set(initialCandidates);
+    const remainingCandidates = allUnits.filter(unit => !initialSet.has(unit));
+    // 先对首缓冲去重，再对剩余全轨去重，确保重复字幕首次出现在缓冲外时，
+    // 当前 30 秒内的同文仍然会被优先翻译并立即可见。
+    const seen = new Set();
+    const dedupe = list => list.filter(unit => {
+      const signature = unit.keys.join('\u0000');
+      if (seen.has(signature)) return false;
+      seen.add(signature);
+      return true;
+    });
+    const initialUnits = dedupe(initialCandidates);
+    const remainingUnits = dedupe(remainingCandidates);
+    const totalUnits = initialUnits.length + remainingUnits.length;
+
+    YT.initialBufferStartMs = bufferStartMs;
+    YT.initialBufferEndMs = bufferEndMs;
+    YT.initialBufferCompleted = 0;
+    YT.initialBufferTotal = initialUnits.length;
+    YT.backgroundCompleted = 0;
+    YT.backgroundTotal = remainingUnits.length;
+    YT.fullTrackCompleted = 0;
+    YT.fullTrackTotal = totalUnits;
+    renderInitialBufferProgress();
+    SK.sendLog('info', 'youtube', 'initial timeline buffer started', {
+      videoId: YT.videoId,
+      startMs: bufferStartMs,
+      endMs: bufferEndMs,
+      initialUnits: initialUnits.length,
+      remainingUnits: remainingUnits.length,
+    });
+
+    const initialMap = await translateUnitSet(initialUnits, config, runId, {
+      concurrency: INITIAL_BUFFER_CONCURRENCY,
+      onProgress: count => {
+        YT.initialBufferCompleted += count;
+        YT.fullTrackCompleted = YT.initialBufferCompleted;
+        renderInitialBufferProgress();
+      },
+    });
+    if (!YT.active || YT.fullTrackRunId !== runId) return false;
+    if (YT.initialBufferCompleted !== YT.initialBufferTotal) {
+      throw new Error(`首缓冲字幕未完整：预期 ${YT.initialBufferTotal}，实际 ${YT.initialBufferCompleted}`);
+    }
+
+    // 首缓冲完整后立即发布并恢复播放；原生字幕仍保持隐藏，只显示时间轴译文层。
+    YT.captionMap = initialMap;
+    YT.captionAliasMap = new Map();
+    YT.publishedRangeStartMs = bufferStartMs;
+    YT.publishedRangeEndMs = bufferEndMs;
+    YT.translatedUpToMs = bufferEndMs;
+    YT.captionMapCoverageUpToMs = bufferEndMs;
+    YT.fullTrackState = remainingUnits.length > 0 ? 'background-translating' : 'ready';
+    startTimelineRenderer();
+    hideCaptionStatus();
+    releasePlaybackAfterFullTrack({ resume: true, revealNative: false });
+    SK.sendLog('info', 'youtube', 'initial 30s buffer ready; playback resumed', {
+      startMs: bufferStartMs,
+      endMs: bufferEndMs,
+      units: initialUnits.length,
+      remainingUnits: remainingUnits.length,
+    });
+
+    YT.backgroundPromise = translateRemainingTrack(runId, remainingUnits, config, timelineEndMs)
+      .catch(err => {
+        if (!YT.active || YT.fullTrackRunId !== runId) return false;
+        YT.fullTrackState = 'background-error';
+        SK.showToast('error', `剩余字幕翻译失败：${err.message}。已保留前 30 秒译文。`, { autoHideMs: 6000 });
+        SK.sendLog('error', 'youtube', 'background full-track translation failed; initial buffer preserved', {
+          error: err.message,
+          completed: YT.backgroundCompleted,
+          total: YT.backgroundTotal,
+        });
+        maybeGuardPublishedBoundary();
+        return false;
+      }).finally(() => {
+        if (YT.fullTrackRunId === runId) YT.backgroundPromise = null;
+      });
+    return true;
+  }
+
+  function beginFullTrackTranslation() {
+    const YT = SK.YT;
+    if (!YT.active || YT.rawSegments.length === 0) return Promise.resolve(false);
+    if (['background-translating', 'background-error', 'ready'].includes(YT.fullTrackState)) {
+      return Promise.resolve(true);
+    }
+    if (YT.fullTrackPromise) return YT.fullTrackPromise;
+
+    const runId = YT.fullTrackRunId;
+    YT.fullTrackState = 'initial-translating';
+    holdPlaybackForFullTrack();
+    const promise = pretranslateFullTrack(runId).catch(err => {
+      if (!YT.active || YT.fullTrackRunId !== runId) return false;
+      YT.fullTrackState = 'error';
+      YT.captionMap = new Map();
+      YT.captionAliasMap = new Map();
+      stopTimelineRenderer();
+      hideCaptionStatus();
+      releasePlaybackAfterFullTrack({ resume: true, revealNative: true });
+      SK.showToast('error', `前 30 秒字幕翻译失败：${err.message}。已恢复原字幕，请重试。`, { autoHideMs: 6000 });
+      SK.sendLog('error', 'youtube', 'initial timeline buffer failed; nothing published', {
+        error: err.message,
+        completed: YT.fullTrackCompleted,
+        total: YT.fullTrackTotal,
+      });
+      return false;
+    }).finally(() => {
+      if (YT.fullTrackRunId === runId) YT.fullTrackPromise = null;
+    });
+    YT.fullTrackPromise = promise;
+    return promise;
   }
 
   // ─── 時間視窗翻譯 ──────────────────────────────────────────
@@ -643,6 +1191,11 @@
 
   function onVideoTimeUpdate() {
     const YT = SK.YT;
+    if (YT.fullTrackState !== 'idle') {
+      renderTimelineFrame();
+      maybeGuardPublishedBoundary();
+      return;
+    }
     // v1.2.54: 移除 translating guard — translateWindowFrom 內部用 translatingWindows Set 防重入，
     // 讓 timeupdate 可在當前視窗翻譯進行中提前啟動下一個視窗（消除英文字幕間隙）
     if (!YT.active || YT.rawSegments.length === 0) return;
@@ -676,6 +1229,10 @@
 
   function onVideoRateChange() {
     const YT = SK.YT;
+    if (YT.fullTrackState !== 'idle') {
+      maybeGuardPublishedBoundary();
+      return;
+    }
     if (!YT.active || YT.rawSegments.length === 0) return;  // v1.2.54: 移除 translating guard
     const video = YT.videoEl;
     if (!video) return;
@@ -702,6 +1259,11 @@
 
   function onVideoSeeked() {
     const YT = SK.YT;
+    if (YT.fullTrackState !== 'idle') {
+      renderTimelineFrame();
+      maybeGuardPublishedBoundary();
+      return;
+    }
     if (!YT.active || YT.rawSegments.length === 0) return;
     const video = YT.videoEl;
     if (!video) return;
@@ -744,6 +1306,60 @@
   // 韩文、繁中或混合语言原字幕会被误判并永久跳过；YouTube 复用 DOM 节点时也
   // 只在当前文本仍等于我们上次写入值时跳过。
   const translatedCaptionText = new WeakMap();
+
+  function isRollingCaptionPrefix(partialKey, fullKey) {
+    if (!partialKey || !fullKey || partialKey === fullKey) return false;
+    // 太短的片段（如 "and" / "well"）重复率高，不能安全映射到完整句。
+    if (partialKey.length < 12 || partialKey.split(' ').filter(Boolean).length < 3) return false;
+    if (!fullKey.startsWith(partialKey)) return false;
+    const nextChar = fullKey.charAt(partialKey.length);
+    return !nextChar || /[\s.,!?;:'"()\[\]{}—–-]/.test(nextChar);
+  }
+
+  function resolveCachedCaption(key) {
+    const YT = SK.YT;
+    if (YT.captionMap.has(key)) {
+      return { cached: YT.captionMap.get(key), cacheKey: key, matchType: 'exact' };
+    }
+
+    const aliasedKey = YT.captionAliasMap.get(key);
+    if (aliasedKey && YT.captionMap.has(aliasedKey)) {
+      return { cached: YT.captionMap.get(aliasedKey), cacheKey: aliasedKey, matchType: 'rolling-prefix' };
+    }
+
+    const videoNowMs = (YT.videoEl || document.querySelector('video'))?.currentTime * 1000 || 0;
+    let best = null;
+    let bestDistance = Infinity;
+    for (const segment of YT.rawSegments) {
+      const fullKey = segment.normText;
+      if (!YT.captionMap.has(fullKey) || !isRollingCaptionPrefix(key, fullKey)) continue;
+
+      // DOM 滚动字幕只会对应当前附近的原句。限制时间范围可避免重复句跨段误配；
+      // fixture / 尚未取得 video currentTime 时（0）仍允许按唯一前缀匹配。
+      const distance = Math.abs((segment.startMs || 0) - videoNowMs);
+      if (videoNowMs > 0
+          && ((segment.startMs || 0) < videoNowMs - 12_000
+              || (segment.startMs || 0) > videoNowMs + 4_000)) continue;
+      if (distance < bestDistance) {
+        best = segment;
+        bestDistance = distance;
+      }
+    }
+
+    if (!best) return null;
+    YT.captionAliasMap.set(key, best.normText);
+    SK.sendLog('info', 'youtube', 'rolling caption prefix matched cached translation', {
+      partial: key.slice(0, 80),
+      full: best.normText.slice(0, 80),
+      startMs: best.startMs,
+      videoNowMs: Math.round(videoNowMs),
+    });
+    return {
+      cached: YT.captionMap.get(best.normText),
+      cacheKey: best.normText,
+      matchType: 'rolling-prefix',
+    };
+  }
 
 
   // ─── 字幕行展開（防止長譯文折行 + 維持置中）──────────────────────
@@ -788,8 +1404,9 @@
     const key = normText(original);
 
     // 快取命中 → 瞬間替換
-    const cached = SK.YT.captionMap.get(key);
-    if (cached !== undefined) {
+    const cacheMatch = resolveCachedCaption(key);
+    if (cacheMatch) {
+      const { cached, cacheKey, matchType } = cacheMatch;
       if (el.textContent !== cached) {
         // v1.2.51: 第一次 cache hit = 使用者第一次「看到」翻譯字幕的時刻
         const YT = SK.YT;
@@ -799,7 +1416,8 @@
             sessionOffsetMs: Date.now() - YT.sessionStartTime,  // 距 session 啟動幾 ms
             videoNowMs: Math.round((YT.videoEl?.currentTime || 0) * 1000),
             captionMapSize: YT.captionMap.size,
-            key: key.slice(0, 40),
+            key: cacheKey.slice(0, 40),
+            matchType,
           });
         }
         // v1.2.58: 每次中文字幕出現都呼叫 hideCaptionStatus（冪等，無提示時直接 return）
@@ -815,8 +1433,11 @@
       return;
     }
 
-    // 快取未命中（尚未翻譯到的視窗）→ on-the-fly 備案
-    // v1.2.49: onTheFly 關閉時不送 API，等預翻完成自然命中快取即可
+    // 全轨模式禁止任何逐句补翻。未命中的 DOM 文本只能等待 YouTube 滚动到
+    // 已发布时间轴中的完整原句，不能重新制造“这一句先翻、下一句还是英文”。
+    if (SK.YT.fullTrackState !== 'idle') return;
+
+    // 旧窗口模式的 on-the-fly 备用路径（全轨模式不会抵达这里）。
     if (!SK.YT.config?.onTheFly) return;
 
     // v1.2.40: 計入 debug 面板的 on-the-fly 累計（每個 key 只算一次，避免同一字幕重複計）
@@ -971,6 +1592,12 @@
 
   function stopYouTubeTranslation() {
     const YT = SK.YT;
+    const video = YT.videoEl || document.querySelector('video');
+    const resumeBoundaryPlayback = YT.boundaryPaused && YT.resumeAfterBackground;
+    YT.fullTrackRunId++;
+    stopTimelineRenderer();
+    releasePlaybackAfterFullTrack({ resume: true, revealNative: true });
+    if (resumeBoundaryPlayback && video?.paused) video.play().catch(() => {});
     clearTimeout(YT.batchTimer);
     YT.batchTimer = null;
     if (YT.observer) { YT.observer.disconnect(); YT.observer = null; }
@@ -987,7 +1614,23 @@
     YT.translatedUpToMs   = 0;
     YT.rawSegments        = [];         // v1.3.5: 補齊（原僅在 yt-navigate-finish 重置）
     YT.captionMap         = new Map();
+    YT.captionAliasMap    = new Map();
     YT.pendingQueue       = new Map();
+    YT.fullTrackState     = 'idle';
+    YT.fullTrackPromise   = null;
+    YT.backgroundPromise  = null;
+    YT.fullTrackCompleted = 0;
+    YT.fullTrackTotal     = 0;
+    YT.initialBufferCompleted = 0;
+    YT.initialBufferTotal = 0;
+    YT.initialBufferStartMs = 0;
+    YT.initialBufferEndMs = 0;
+    YT.publishedRangeStartMs = 0;
+    YT.publishedRangeEndMs = 0;
+    YT.backgroundCompleted = 0;
+    YT.backgroundTotal = 0;
+    YT.boundaryPaused = false;
+    YT.resumeAfterBackground = false;
     hideCaptionStatus(); // v1.2.55
     _debugRemove();
     SK.sendLog('info', 'youtube', 'stopped');
@@ -995,16 +1638,17 @@
 
   SK.stopYouTubeTranslation = stopYouTubeTranslation;
 
-  // ─── 主入口：Alt+S ─────────────────────────────────────────
+  // ─── 主入口：幂等启动 ──────────────────────────────────────
 
   SK.translateYouTubeSubtitles = async function translateYouTubeSubtitles() {
     const YT = SK.YT;
 
-    // 切換：再按一次還原
+    // 所有调用方（自动启动、SPA 重启、Popup SET_SUBTITLE）表达的都是“确保已启动”。
+    // 旧实现把本函数做成 toggle；初始化与 yt-navigate-finish 的两个启动计时器竞态时，
+    // 后到的调用会把先到的成功启动反向停止，造成 Popup 显示 ON 但 YT.active=false。
+    // 停止必须只走 stopYouTubeTranslation / SET_SUBTITLE enabled=false。
     if (YT.active) {
-      stopYouTubeTranslation();
-      SK.showToast('success', '已还原原文字幕');
-      setTimeout(() => SK.hideToast(), 2000);
+      SK.sendLog('info', 'youtube', 'start requested while already active; keeping current session');
       return;
     }
 
@@ -1027,31 +1671,50 @@
     YT.firstBatchSize            = 8;         // v1.2.50
     YT.lastLeadMs                = 0;         // v1.2.50
     YT._firstCacheHitLogged      = false;     // v1.2.51
+    clearTimeout(YT.batchTimer);
+    YT.batchTimer                = null;
+    YT.pendingQueue              = new Map();
+    YT.captionMap                = new Map();
+    YT.captionAliasMap           = new Map();
+    YT.fullTrackRunId++;
+    YT.fullTrackState            = 'waiting-captions';
+    YT.fullTrackPromise          = null;
+    YT.backgroundPromise         = null;
+    YT.fullTrackCompleted        = 0;
+    YT.fullTrackTotal            = 0;
+    YT.initialBufferCompleted    = 0;
+    YT.initialBufferTotal        = 0;
+    YT.initialBufferStartMs      = 0;
+    YT.initialBufferEndMs        = 0;
+    YT.publishedRangeStartMs     = 0;
+    YT.publishedRangeEndMs       = 0;
+    YT.backgroundCompleted       = 0;
+    YT.backgroundTotal           = 0;
+    YT.boundaryPaused            = false;
+    YT.resumeAfterBackground     = false;
+    YT.resumeAfterFullTrack      = false;
 
-    // 提前掛 video 監聽器，不等字幕資料回來（使用者可能在等待期間拖進度條）
+    // 全轨准备期间先暂停并隐藏原字幕，避免用户看到逐批半成品。
     attachVideoListener();
+    holdPlaybackForFullTrack();
+
+    // 先给出可见状态，再向 document_start 的 MAIN-world 拦截器请求重播最近整轨字幕。
+    // 这一步发生在任何 storage/API await 之前，避免用户先看到英文字幕才知道翻译启动。
+    showCaptionStatus('正在读取全部字幕…');
+    window.dispatchEvent(new CustomEvent('shinkansen-yt-request-captions', {
+      detail: { videoId: YT.videoId },
+    }));
 
     const config = await getYtConfig();
     _debugUpdate('字幕翻译已启动，等待 CC 字幕数据…');
 
-    // observer 提前啟動：captionMap 尚空時 cache miss → 字幕保持原文
-    // 待 shinkansen-yt-captions 填入 rawSegments 後，translateWindowFrom 寫入 captionMap，字幕瞬間替換
-    startCaptionObserver();
-
     if (YT.rawSegments.length > 0) {
-      // 已有快取（interceptor 在 activate 之前就攔截到了）→ 直接開始翻譯
-      _debugUpdate(`已有 ${YT.rawSegments.length} 条字幕，开始翻译`);
-      showCaptionStatus('翻译中…');
-      const video = document.querySelector('video');
-      const currentMs = video ? Math.floor(video.currentTime * 1000) : 0;
-      const windowSizeMs = (config.windowSizeS || 30) * 1000;
-      const windowStartMs = Math.floor(currentMs / windowSizeMs) * windowSizeMs;
-      await translateWindowFrom(windowStartMs);
-      // hideCaptionStatus 由第一條中文字幕出現時觸發（replaceSegmentEl 內呼叫）
+      _debugUpdate(`已有 ${YT.rawSegments.length} 条完整字幕，开始准备前 30 秒`);
+      await beginFullTrackTranslation();
     } else {
       // 尚未攔截到字幕：CC 可能還沒開，或播放器尚未發出 XHR
       // → shinkansen-yt-captions 事件的 handler 會在字幕到來時接手翻譯
-      showCaptionStatus('等待字幕資料…');
+      showCaptionStatus('正在读取全部字幕…');
 
       // 1 秒後若仍無 XHR → 主動 toggle CC 讓播放器重新抓字幕
       setTimeout(() => {
@@ -1068,8 +1731,10 @@
             hideCaptionStatus();
           } else {
             // captionMap 也是空的 → CC 可能真的沒開
+            YT.fullTrackState = 'error';
             hideCaptionStatus();
-            SK.showToast('success', '字幕翻译已开启。请开启 YouTube 字幕（CC），翻译将自动开始。');
+            releasePlaybackAfterFullTrack({ resume: true });
+            SK.showToast('success', '请开启 YouTube 字幕（CC）。读取完整字幕后会先准备前 30 秒，再开始播放。');
           }
         }
       }, 5000);
@@ -1087,41 +1752,65 @@
 
   window.addEventListener('yt-navigate-finish', async () => {
     const YT = SK.YT;
+    const newVideoId = getVideoIdFromUrl();
+
+    // YouTube 在同一次 watch 页面初始化期间可能重复发出 yt-navigate-finish。
+    // 若仍是同一影片，重置会把刚启动的预翻译停掉；直接保留当前会话。
+    if (YT.active && newVideoId && newVideoId === YT.videoId) {
+      SK.sendLog('info', 'youtube', 'duplicate SPA navigation ignored for active video', {
+        videoId: newVideoId,
+      });
+      return;
+    }
+
     const wasActive = YT.active;  // v1.3.1: 記錄是否需要在新影片自動重啟
     if (YT.active) stopYouTubeTranslation(); // stopYouTubeTranslation 內已呼叫 hideCaptionStatus + _debugRemove
     hideCaptionStatus(); // v1.2.55: 確保 SPA 導航後殘留的提示也清掉
     _debugRemove(); // 確保即使非 active 狀態也清掉面板（內含 _debugMissedKeys.clear()）
     YT.rawSegments        = [];
     YT.captionMap         = new Map();
+    YT.captionAliasMap    = new Map();
     YT.pendingQueue       = new Map();      // v1.3.5: 確保清理 on-the-fly 佇列
     YT.translatedUpToMs   = 0;
     YT.translatedWindows  = new Set();      // v1.3.5: 明確重置（原在 translateYouTubeSubtitles 重置）
     YT.windowRetryCounts  = new Map();
     YT.translatingWindows = new Set();      // v1.3.5: 防止 SPA nav 期間的殘留視窗阻塞
     YT.config             = null;
-    YT.videoId            = getVideoIdFromUrl();
+    YT.fullTrackRunId++;
+    YT.fullTrackState     = 'idle';
+    YT.fullTrackPromise   = null;
+    YT.backgroundPromise  = null;
+    YT.fullTrackCompleted = 0;
+    YT.fullTrackTotal     = 0;
+    YT.initialBufferCompleted = 0;
+    YT.initialBufferTotal = 0;
+    YT.publishedRangeStartMs = 0;
+    YT.publishedRangeEndMs = 0;
+    YT.backgroundCompleted = 0;
+    YT.backgroundTotal = 0;
+    YT.boundaryPaused = false;
+    YT.resumeAfterBackground = false;
+    YT.videoId            = newVideoId;
     SK.sendLog('info', 'youtube', 'SPA navigation reset', { wasActive, newVideoId: YT.videoId });
 
     // v1.3.1: SPA 導航後自動重啟字幕翻譯
     // 條件：之前字幕翻譯已啟動（wasActive），或 ytSubtitle.autoTranslate 設定開啟
     // 若導航到非 watch 頁（例如首頁），略過。
-    // 延遲 500ms 等 YouTube 播放器初始化並發出新字幕 XHR
+    // MAIN-world 拦截器会缓存并重播字幕，因此无需额外等待播放器 DOM。
     if (!SK.isYouTubePage?.()) return;
     try {
       const saved = await browser.storage.sync.get('ytSubtitle');
-      const shouldRestart = wasActive || saved.ytSubtitle?.autoTranslate;
+      // 与 Popup、DEFAULT_SETTINGS 和首次加载保持一致：从未写入该字段时默认开启。
+      const shouldRestart = wasActive || saved.ytSubtitle?.autoTranslate !== false;
       if (shouldRestart) {
         SK.sendLog('info', 'youtube', 'SPA nav: will restart subtitle translation', {
           wasActive, autoTranslate: saved.ytSubtitle?.autoTranslate,
         });
-        setTimeout(() => {
-          // 若使用者在等待期間已手動操作（active 變 true），不重複啟動
-          if (!SK.YT.active && SK.isYouTubePage?.()) {
-            SK.translateYouTubeSubtitles?.().catch(err => {
-              SK.sendLog('warn', 'youtube', 'SPA nav auto-subtitle restart failed', { error: err.message });
-            });
-          }
-        }, 500);
+        if (!SK.YT.active && SK.isYouTubePage?.()) {
+          SK.translateYouTubeSubtitles?.().catch(err => {
+            SK.sendLog('warn', 'youtube', 'SPA nav auto-subtitle restart failed', { error: err.message });
+          });
+        }
       }
     } catch (err) {
       SK.sendLog('warn', 'youtube', 'SPA nav autoTranslate check failed', { error: err.message });

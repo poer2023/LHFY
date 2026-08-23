@@ -279,6 +279,9 @@ function renderModelRouteList() {
   modelRoutes = cloneModelRoutes(modelRoutes);
   list.innerHTML = modelRoutes.map((route) => {
     const roleLabel = modelRouteLabel(route);
+    const isPrimary = route.role === 'primary';
+    const backupIndex = Number(String(route.role).replace('backup', '')) || 1;
+    const badgeText = isPrimary ? '主' : `备 ${backupIndex}`;
     const providerOptions = Object.entries(MODEL_PROVIDER_LABELS)
       .map(([value, label]) => optionHtml(value, label, value === route.engine))
       .join('');
@@ -287,23 +290,17 @@ function renderModelRouteList() {
       .join('');
     return `
       <div class="model-route-row" data-role="${route.role}">
-        <label class="model-route-primary">
-          <input type="radio" id="model-route-primary-${route.role}" name="modelRoutePrimary" value="${route.role}" ${route.role === 'primary' ? 'checked' : ''}>
-          <span>${roleLabel}</span>
+        <label class="model-route-primary" title="${isPrimary ? '主模型' : '点击设为主模型'}">
+          <input type="radio" id="model-route-primary-${route.role}" name="modelRoutePrimary" value="${route.role}" ${isPrimary ? 'checked' : ''}>
+          <span class="model-route-badge">${badgeText}</span>
         </label>
-        <label class="model-route-provider">
-          模型厂家
-          <select id="model-route-engine-${route.role}" class="model-route-engine" data-role="${route.role}">
-            ${providerOptions}
-          </select>
-        </label>
-        <label class="model-route-model">
-          模型型号
-          <select id="model-route-model-${route.role}" class="model-route-model-select" data-role="${route.role}">
-            ${modelOptions}
-          </select>
-        </label>
-        <button type="button" class="model-route-delete" data-role="${route.role}" ${route.role === 'primary' && modelRoutes.length === 1 ? 'disabled' : ''} aria-label="删除 ${roleLabel}">删除</button>
+        <select id="model-route-engine-${route.role}" class="model-route-engine" data-role="${route.role}" aria-label="模型厂家">
+          ${providerOptions}
+        </select>
+        <select id="model-route-model-${route.role}" class="model-route-model-select" data-role="${route.role}" aria-label="模型型号">
+          ${modelOptions}
+        </select>
+        <button type="button" class="model-route-delete" data-role="${route.role}" ${isPrimary && modelRoutes.length === 1 ? 'disabled' : ''} aria-label="删除 ${roleLabel}" title="删除 ${roleLabel}">×</button>
       </div>
     `;
   }).join('');
@@ -1572,7 +1569,10 @@ function getTabTitle(tabId) {
 
 function isInsideHiddenSection(el) {
   const hidden = el.closest('[hidden]');
-  return Boolean(hidden && !hidden.classList.contains('native-select-hidden'));
+  if (!hidden || hidden.classList.contains('native-select-hidden')) return false;
+  // 未激活的 tab 分页只是视觉隐藏，里面的字段仍是可保存设置，必须纳入统计，
+  // 否则切换分页后所有字段都会被误判为“删除/新增”
+  return !hidden.classList.contains('tab-panel');
 }
 
 function getFieldValue(el) {
@@ -1607,6 +1607,8 @@ function inferFieldLabel(el) {
     const text = stripControlText(label);
     if (text) return text;
   }
+  const ariaLabel = el.getAttribute('aria-label');
+  if (ariaLabel) return ariaLabel;
   const sectionTitle = el.closest('section')?.querySelector('h2')?.textContent.trim();
   return sectionTitle || el.id || el.name || '未命名字段';
 }
@@ -1758,31 +1760,22 @@ function getDirtyFields() {
   return dirty;
 }
 
-function groupDirtyFieldsByTab(fields) {
-  const groups = new Map();
-  for (const field of fields) {
-    if (!groups.has(field.tabId)) {
-      groups.set(field.tabId, {
-        tabId: field.tabId,
-        tabTitle: field.tabTitle,
-        fields: [],
-      });
-    }
-    groups.get(field.tabId).fields.push(field);
-  }
-  return [...groups.values()];
-}
-
 function renderDirtySaveBar(bar, fields) {
   bar.textContent = '';
-  const groups = groupDirtyFieldsByTab(fields);
   const content = document.createElement('div');
   content.className = 'save-bar-content';
 
+  const dot = document.createElement('span');
+  dot.className = 'save-bar-dot';
+  dot.setAttribute('aria-hidden', 'true');
+
   const title = document.createElement('div');
   title.className = 'save-bar-title';
-  title.textContent = `有未保存的更改：${groups.length} 个页面 / ${fields.length} 个字段`;
-  content.appendChild(title);
+  title.textContent = `${fields.length} 项更改未保存`;
+
+  const more = document.createElement('span');
+  more.className = 'save-bar-more';
+  more.textContent = '悬停查看';
 
   const list = document.createElement('div');
   list.className = 'save-bar-dirty-list';
@@ -1799,8 +1792,8 @@ function renderDirtySaveBar(bar, fields) {
     btn.append(tab, label);
     list.appendChild(btn);
   }
-  content.appendChild(list);
-  bar.appendChild(content);
+  content.append(dot, title, more);
+  bar.append(content, list);
 }
 
 function renderDirtyTabBadges(fields) {
@@ -2761,20 +2754,14 @@ async function loadUsageData() {
     browser.runtime.sendMessage({ type: 'QUERY_USAGE', payload: { from, to } }),
   ]);
 
-  // 彙總卡片
+  // 彙總卡片（缓存命中率由 updateSummaryFromRecords 根據明細計算）
   if (statsRes?.ok) {
     const s = statsRes.stats;
     $('usage-total-cost').textContent = formatConfiguredMoney(s.totalBilledCostUSD);
     // v0.99: 思考 token 以 output 費率計費，加入總計
     $('usage-total-tokens').textContent = formatTokens(s.totalBilledInputTokens + s.totalOutputTokens);
     $('usage-total-count').textContent = String(s.count);
-    // 找最常用模型
-    let topModel = '—';
-    let topCount = 0;
-    for (const [m, info] of Object.entries(s.byModel || {})) {
-      if (info.count > topCount) { topCount = info.count; topModel = m; }
-    }
-    $('usage-top-model').textContent = topModel;
+    $('usage-cache-rate').textContent = '—';
   }
 
   // 折線圖
@@ -2800,10 +2787,6 @@ function renderChart(data) {
   const labels = data.map(d => d.period);
   const tokenData = data.map(d => d.totalTokens);
   const costData = data.map(d => d.billedCostUSD);
-
-  // 計算期間合計，顯示在圖表右上角
-  const totalTokens = tokenData.reduce((s, v) => s + v, 0);
-  const totalCost = costData.reduce((s, v) => s + v, 0);
 
   usageChart = new Chart(ctx, {
     type: 'line',
@@ -2851,15 +2834,6 @@ function renderChart(data) {
               return `费用: ${formatConfiguredMoney(ctx.parsed.y)}`;
             },
           },
-        },
-        // Chart.js subtitle 用作期間累計顯示
-        subtitle: {
-          display: true,
-          text: `期间合计：${formatTokens(totalTokens)} tokens / ${formatConfiguredMoney(totalCost)}`,
-          align: 'end',
-          font: { size: 11, weight: 'normal' },
-          color: '#86868b',
-          padding: { bottom: 8 },
         },
       },
       scales: {
@@ -2921,8 +2895,11 @@ function renderTable(records) {
       ? 'Google'
       : (r.model || '').replace('gemini-', '').replace('deepseek-', '').replace('-preview', '');
     const title = escapeHtml(r.title || '(无标题)');
-    const urlDisplay = escapeHtml(shortenUrl(r.url || ''));
+    // 单行显示：标题内联截断 + 域名链接，完整 URL 放 title 提示与链接地址
+    let domain = '';
+    try { domain = new URL(r.url || '').hostname; } catch { domain = r.url || ''; }
     const urlFull = escapeHtml(r.url || '');
+    const titleAttr = escapeHtml(`${r.title || '(无标题)'}${r.url ? `\n${r.url}` : ''}`);
     // v1.0.30: API context cache hit rate（Google Translate 不適用）
     const inputTk = r.inputTokens || 0;
     const cachedTk = r.cachedTokens || 0;
@@ -2931,9 +2908,9 @@ function renderTable(records) {
       ? `<span class="usage-cache-hit">(${hitRate}% hit)</span>`
       : '';
     // v1.2.60: URL 改為可點擊連結
-    const urlHtml = urlFull
-      ? `<a class="site-url" href="${urlFull}" target="_blank" rel="noopener">${urlDisplay}</a>`
-      : `<span class="site-url">${urlDisplay}</span>`;
+    const urlHtml = domain
+      ? `<a class="site-url" href="${urlFull}" target="_blank" rel="noopener">${escapeHtml(domain)}</a>`
+      : '';
     // v1.4.0: Google Translate 顯示字元數和 $0（免費）
     const tokenCell = isGoogle
       ? `${(r.chars || 0).toLocaleString()} 字符`
@@ -2941,7 +2918,7 @@ function renderTable(records) {
     const costCell = isGoogle ? `${formatConfiguredMoney(0)}（免费）` : formatConfiguredMoney(r.billedCostUSD || 0);
     return `<tr>
       <td>${fmtTime(r.timestamp)}</td>
-      <td>${title}${urlHtml}</td>
+      <td class="col-site"><span class="site-title" title="${titleAttr}">${title}</span>${urlHtml}</td>
       <td class="col-model">${shortModel}</td>
       <td class="num">${tokenCell}</td>
       <td class="num">${costCell}</td>
@@ -2951,22 +2928,19 @@ function renderTable(records) {
 
 // v1.2.62: 從記錄陣列重算彙總卡片（讓搜尋/filter 結果同步反映在計費數字上）
 function updateSummaryFromRecords(records) {
-  let totalCost = 0, totalTokens = 0;
-  const modelCount = {};
+  let totalCost = 0, totalTokens = 0, inputTk = 0, cachedTk = 0;
   for (const r of records) {
     totalCost += r.billedCostUSD || 0;
     totalTokens += (r.billedInputTokens || 0) + (r.outputTokens || 0);
-    const m = r.model || '';
-    modelCount[m] = (modelCount[m] || 0) + 1;
+    if (r.engine === 'google') continue;  // Google Translate 無 API cache 概念
+    inputTk += r.inputTokens || 0;
+    cachedTk += r.cachedTokens || 0;
   }
-  let topModel = '—', topCount = 0;
-  for (const [m, c] of Object.entries(modelCount)) {
-    if (c > topCount) { topCount = c; topModel = m; }
-  }
+  const hitRate = inputTk > 0 ? Math.round(cachedTk / inputTk * 100) : null;
   $('usage-total-cost').textContent   = formatConfiguredMoney(totalCost);
   $('usage-total-tokens').textContent = formatTokens(totalTokens);
   $('usage-total-count').textContent  = String(records.length);
-  $('usage-top-model').textContent    = topModel;
+  $('usage-cache-rate').textContent   = hitRate === null ? '—' : `${hitRate}%`;
 }
 
 // v1.3.2: 從 allUsageRecords 動態建立模型篩選下拉選項
@@ -2998,19 +2972,6 @@ function applyUsageSearch() {
   }
   renderTable(filtered);
   updateSummaryFromRecords(filtered);
-}
-
-function shortenUrl(url) {
-  try {
-    const u = new URL(url);
-    // v1.2.60: YouTube watch 頁保留 ?v= 參數，否則顯示沒意義的 /watch
-    if ((u.hostname === 'www.youtube.com' || u.hostname === 'youtube.com') &&
-        u.pathname === '/watch' && u.searchParams.get('v')) {
-      return u.hostname + '/watch?v=' + u.searchParams.get('v');
-    }
-    const path = u.pathname.length > 40 ? u.pathname.slice(0, 40) + '…' : u.pathname;
-    return u.hostname + path;
-  } catch { return url; }
 }
 
 function escapeHtml(str) {

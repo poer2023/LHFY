@@ -223,6 +223,21 @@
         rawGroupIds:      rawGroupIds,
         captionMapSize:   YT.captionMap.size,
         captionMapKeys:   mapKeys,
+        captionAliasMapSize: YT.captionAliasMap?.size || 0,
+        captionAliasEntries: Array.from(YT.captionAliasMap?.entries?.() || []),
+        fullTrackState:      YT.fullTrackState,
+        fullTrackCompleted:  YT.fullTrackCompleted,
+        fullTrackTotal:      YT.fullTrackTotal,
+        initialBufferCompleted: YT.initialBufferCompleted,
+        initialBufferTotal:     YT.initialBufferTotal,
+        initialBufferStartMs:   YT.initialBufferStartMs,
+        initialBufferEndMs:     YT.initialBufferEndMs,
+        publishedRangeStartMs:  YT.publishedRangeStartMs,
+        publishedRangeEndMs:    YT.publishedRangeEndMs,
+        backgroundCompleted:    YT.backgroundCompleted,
+        backgroundTotal:        YT.backgroundTotal,
+        boundaryPaused:         YT.boundaryPaused,
+        timelineOverlayText:    YT.timelineOverlayEl?.textContent || '',
         onTheFlyKeys:     onTheFlyKeys,
         translatedUpToMs: YT.translatedUpToMs,
         ytConfig:         YT.config,
@@ -1783,12 +1798,11 @@
         const ytAutoOn = (saved.ytSubtitle?.autoTranslate !== false);
         if (ytAutoOn) {
           SK.sendLog('info', 'system', 'YouTube auto-subtitle enabled, activating on load');
-          // 稍微延遲，等 content script 完成初始化、XHR 攔截器就位
-          setTimeout(() => {
-            SK.translateYouTubeSubtitles?.().catch(err => {
-              SK.sendLog('warn', 'system', 'YouTube auto-subtitle failed', { error: err.message });
-            });
-          }, 800);
+          // MAIN-world 攔截器從 document_start 起會保留最近字幕；立即啟動可讓首屏
+          // 在模型请求期间显示“预翻译中”，不再人为多等 800ms。
+          SK.translateYouTubeSubtitles?.().catch(err => {
+            SK.sendLog('warn', 'system', 'YouTube auto-subtitle failed', { error: err.message });
+          });
         }
         return; // YouTube 頁面不走一般 auto-translate
       }

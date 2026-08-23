@@ -64,6 +64,67 @@ npm run test:regression
 
 ---
 
+## 2026-08-23：YouTube 字幕触发可靠性
+
+### Scope
+
+- Target: `https://www.youtube.com/watch` 的 LHFY 字幕专用翻译通道与 Popup 开关。
+- User job: Popup 显示字幕翻译开启时，字幕模块必须真的处于运行状态；YouTube CC 开启后，动态字幕持续显示专用译文。
+- Files: `content-youtube.js`、字幕与普通网页识别边界、对应回归测试；不改 Popup/Options 的视觉设计。
+
+### Interaction Contract
+
+- `ytSubtitle.autoTranslate` 未写入 storage 时按产品默认值 `true` 处理，首次进入和 SPA 切换语义一致。
+- 自动启动、SPA 重启和 Popup 显式开启都必须幂等；重复的“启动”调用不得反向停止字幕翻译。
+- 普通整页翻译不得把 `.ytp-caption-segment` 当作静态网页文本翻译，避免出现单帧中文但字幕模块实际未运行的假象。
+- 字幕专用翻译仍以 YouTube CC 已开启、播放器实际提供字幕轨道为前提；无字幕轨道时给出可执行提示。
+- 同一影片重复发出的 `yt-navigate-finish` 不得停止刚启动的字幕会话；真正切换影片时才重置。
+- MAIN world 在 isolated world 尚未就绪前抓到的整轨字幕必须可重播，启动不得依赖下一次 CC 请求。
+- 自动启动不增加固定 500/800ms 等待；整轨 API 全部完成前，播放器字幕区持续显示“正在预翻译全部字幕 N%…”。
+- YouTube 滚动字幕把完整原句逐词扩展到 DOM 时，只要该完整原句的译文已缓存，当前部分片段也必须命中同一译文；同一字幕帧不得出现一行中文、一行英文。
+- 部分片段匹配必须限定为至少 3 个词、完整原句的词边界前缀，并优先当前播放时间附近的字幕；不得跨视频或对任意相似句做模糊猜测。
+
+### Two-stage Timeline Contract
+
+- 字幕模式采用“两级时间轴缓冲”：拿到完整 timedtext 后，先翻译当前播放点起至少 30 秒的连续字幕；首缓冲完整就绪后立即恢复播放，不等待整条视频。
+- 首缓冲准备期间隐藏 YouTube 原字幕并暂停视频；播放器字幕区显示“正在准备前 30 秒字幕 N%…”。如果准备期间发生播放请求，记住播放意图但继续暂停。
+- 首缓冲译文先写入 staging map；只有首缓冲全部成功且仍是同一视频会话时，才一次性发布这段连续时间轴并恢复原有播放意图。
+- 恢复播放后立即在后台并发翻译剩余全轨，结果继续写入独立 staging map；剩余全轨全部成功后一次性合并到正式时间轴，不逐句发布。
+- 若播放即将越过已发布覆盖范围而剩余全轨仍未就绪，必须在边界前暂停并显示后台进度；不得退回英文字幕，剩余全轨就绪后自动无缝恢复。
+- 字幕显示必须由扩展按当前时间轴渲染一个完整译文帧；YouTube 原生 `.ytp-caption-segment` 始终隐藏，禁止逐个 DOM 片段替换。一个可见帧要么是完整译文，要么暂时不显示，不得中英混排。
+- 任一后台批次失败时不得发布该批或部分剩余译文；保留已完整发布的首缓冲，并在覆盖边界暂停且给出可执行错误。
+- 用户主动关闭字幕翻译或切换视频时，使当前两阶段任务失效、移除扩展字幕层并恢复播放器；迟到结果不得写入新会话。
+
+### Verification
+
+- Real Chrome: Popup 开关显示开启、YouTube CC 开启；内部状态 `active=true`、`rawCount>0`、`captionMapSize>0`，后续字幕持续更新。
+- Regression: 缺省 storage 的 SPA 导航会启动；连续启动两次仍保持 active；普通网页扫描排除 YouTube 字幕节点。
+- First screen: 同一影片重复导航后 `active=true` 且整轨字幕不丢；字幕缓存可在模块晚启动时重播；首批译文完成前状态提示可见。
+- Timeline renderer: YouTube 同帧出现多个滚动 DOM 片段时，原生字幕全部隐藏；扩展字幕层只按 `video.currentTime` 输出完整译文帧，帧内不存在英文残留。
+- Initial buffer: 30 秒首缓冲未完整时正式 `captionMap.size===0` 且视频保持暂停；首缓冲完整后立即恢复播放，不等待剩余全轨。
+- Background handoff: 剩余批次部分完成时不逐句并入正式映射；全部完成后一次性合并，seek 与正常播放均复用完整时间轴且不再发请求。
+- Boundary guard: 后台翻译慢于播放时在已发布覆盖边界前暂停，不能显示英文；后台完成后自动恢复。
+- Commands:
+
+```bash
+npx playwright test test/regression/youtube-spa-navigate.spec.js
+npm run test:jest -- --runInBand
+git diff --check
+```
+
+### Done Means
+
+- [x] 首次/升级用户不再需要先关再开一次 Popup 开关。
+- [x] 重复自动启动不会把字幕翻译关掉。
+- [x] 普通网页翻译不再伪装成字幕专用翻译。
+- [x] 扩展时间轴字幕层在滚动字幕、多 DOM 片段和 seek 场景下均无中英混排。
+- [x] 30 秒首缓冲完成后立即播放，剩余全轨后台原子接入。
+- [x] 后台翻译落后时边界暂停/自动恢复通过自动化回归。
+- [ ] 两级时间轴字幕通过真实 Chrome 复验。
+- [ ] 修改后源码的真实 Chrome 复验（目标回归已通过；受保护扩展页需要手动 Reload）。
+
+---
+
 ## 2026-07-21：站点顶栏短导航翻译
 
 ### Scope
