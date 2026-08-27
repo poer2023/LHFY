@@ -4,7 +4,7 @@
 
 ## 从 GitHub Release 安装
 
-1. 在 GitHub Releases 下载 `LHFY-v1.0.11.zip`
+1. 在 GitHub Releases 下载 `LHFY-v1.0.12.zip`
 2. 解压 ZIP，得到包含 `manifest.json` 的 `LHFY/` 文件夹
 3. 打开 Chrome，进入 `chrome://extensions/`
 4. 打开右上角“开发者模式”
@@ -48,7 +48,7 @@ ZIP 中不包含浏览器配置、翻译缓存、API Key、测试结果或本机
 
 - 三组翻译快捷键：`Alt+A`、`Alt+S`、`Alt+D`
 - DeepSeek、SenseNova、智谱 GLM-5.3-Flash、Gemini 与 Google Translate 翻译引擎
-- 智谱官方 Base URL 与 GLM-5.3-Flash 推荐推理参数已内置，只需填写 API Key
+- 智谱官方 Base URL 与 GLM-5.3-Flash 参数已内置，只需填写 API Key；该模型不能关闭思考，翻译请求固定使用官方允许的最低等级 `low`
 - YouTube 字幕默认跟随主模型，切换到 GLM-5.3-Flash 后无需重复选择字幕引擎
 - 自动跳过简体中文页面和简体中文段落
 - 繁体中文页面会作为翻译候选，转为简体中文

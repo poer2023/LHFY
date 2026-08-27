@@ -56,7 +56,7 @@ git diff --check
 ### Runtime Contract
 
 - 请求使用官方 `POST /chat/completions`、`Authorization: Bearer <API_KEY>` 与模型代码 `glm-5.3-flash`。
-- GLM-5.3-Flash 请求强制 `thinking.type: enabled`；按官方模型页使用 `reasoning_effort: max`、`temperature: 1`、`top_p: 0.95`，不发送该模型不支持的关闭思考配置。
+- GLM-5.3-Flash 请求必须使用 `thinking.type: enabled`（官方明确不支持关闭）；翻译场景固定使用允许的最低档 `reasoning_effort: low`，并使用官方 `temperature: 1`、`top_p: 0.95`，不发送会报错的 `disabled`、`none` 或 `minimal`。
 - 响应继续执行完整性、分段协议、重试、超时、缓存与用量记录检查；不得因为新增 provider 降低现有失败保护。
 - Manifest 仅新增官方 API 域名权限；不增加与本功能无关的权限或后台网络请求。
 
@@ -77,7 +77,7 @@ git diff --check
 
 ### Done Means
 
-- [x] 官方模型名、端点、鉴权与专属参数均有代码测试。
+- [x] 官方模型名、端点、鉴权与专属参数均有代码测试；翻译请求使用最低可用思考等级 `low`。
 - [x] 用户界面只要求 Key，Base URL 已固定且不可编辑。
 - [x] 旧配置和三家既有 provider 行为不变。
 - [x] 桌面、390px 设置页和真实已加载扩展完成可见验收。

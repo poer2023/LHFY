@@ -61,7 +61,7 @@ test('GLM-5.3-Flash always uses the official endpoint and model-specific paramet
     model: 'glm-5.3-flash',
     stream: false,
     thinking: { type: 'enabled', clear_thinking: false },
-    reasoning_effort: 'max',
+    reasoning_effort: 'low',
     temperature: 1,
     top_p: 0.95,
   });

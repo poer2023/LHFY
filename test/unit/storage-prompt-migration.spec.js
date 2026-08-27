@@ -108,7 +108,7 @@ test('Zhipu key stays local while endpoint, model and reasoning settings stay lo
   expect(settings.zhipuConfig).toMatchObject({
     model: 'glm-5.3-flash',
     thinking: 'enabled',
-    reasoningEffort: 'max',
+    reasoningEffort: 'low',
     temperature: 1,
     topP: 0.95,
     systemInstruction: '我的翻译规则',

@@ -64,7 +64,7 @@ test('Zhipu setup only asks for a key and saves a locked GLM-5.3-Flash route', a
   expect(stored.sync.zhipuConfig).toMatchObject({
     model: 'glm-5.3-flash',
     thinking: 'enabled',
-    reasoningEffort: 'max',
+    reasoningEffort: 'low',
     temperature: 1,
     topP: 0.95,
   });

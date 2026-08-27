@@ -646,7 +646,7 @@ async function handleTestModelProvider(payload) {
           stream: false,
           max_tokens: 64,
           thinking: { type: 'enabled', clear_thinking: false },
-          reasoning_effort: 'max',
+          reasoning_effort: 'low',
           temperature: 1,
           top_p: 0.95,
         }

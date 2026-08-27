@@ -206,9 +206,10 @@ function buildRequestBody({ model, messages, config, glossaryMode = false, provi
 
   if (provider === 'zhipu') {
     // GLM-5.3-Flash only supports enabled thinking. Keep the official model
-    // defaults locked so a legacy DeepSeek "disabled" setting cannot break it.
+    // parameters locked so a legacy DeepSeek "disabled" setting cannot break
+    // it. Translation uses the lowest supported reasoning level.
     body.thinking = { type: 'enabled', clear_thinking: false };
-    body.reasoning_effort = 'max';
+    body.reasoning_effort = 'low';
     body.temperature = 1;
     body.top_p = 0.95;
   } else if (provider === 'deepseek' && thinking === 'enabled') {
