@@ -127,3 +127,51 @@ test('legacy YouTube default follows the selected primary route without touching
   await page.evaluate(() => chrome.storage.local.remove('zhipuApiKey'));
   await page.close();
 });
+
+test('model provider headings show the live primary and backup routes', async ({ context, extensionId }) => {
+  const page = await context.newPage();
+  const runtimeErrors = collectRuntimeErrors(page);
+  await page.goto(`chrome-extension://${extensionId}/options/options.html`, { waitUntil: 'load' });
+  await page.evaluate(async () => {
+    await chrome.storage.sync.set({
+      modelRouting: {
+        primary: { engine: 'zhipu', model: 'glm-5.3-flash' },
+        backup: { engine: 'deepseek', model: 'deepseek-v4-flash' },
+        routes: [
+          { role: 'primary', engine: 'zhipu', model: 'glm-5.3-flash' },
+          { role: 'backup1', engine: 'deepseek', model: 'deepseek-v4-flash' },
+        ],
+      },
+    });
+  });
+  await page.reload({ waitUntil: 'load' });
+
+  await page.getByRole('tab', { name: '模型' }).click();
+  const zhipu = page.locator('.model-provider-block[data-provider="zhipu"]');
+  const deepseek = page.locator('.model-provider-block[data-provider="deepseek"]');
+  const gemini = page.locator('.model-provider-block[data-provider="gemini"]');
+  await expect(zhipu).toHaveAttribute('data-route-status', 'primary');
+  await expect(zhipu.locator('[data-provider-route-role]')).toHaveText('当前主模型');
+  await expect(zhipu.locator('[data-provider-route-model]')).toHaveText('glm-5.3-flash');
+  await expect(deepseek).toHaveAttribute('data-route-status', 'backup');
+  await expect(deepseek.locator('[data-provider-route-role]')).toHaveText('备用 1');
+  await expect(deepseek.locator('[data-provider-route-model]')).toHaveText('deepseek-v4-flash');
+  await expect(gemini).toHaveAttribute('data-route-status', 'unconfigured');
+  await expect(gemini.locator('[data-provider-route-role]')).toHaveText('未配置');
+  await expect(deepseek.locator('.model-provider-heading')).not.toContainText('主翻译引擎');
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth))
+    .toBe(true);
+
+  await page.getByRole('tab', { name: '常规设置' }).click();
+  await page.locator('.model-route-row[data-role="backup1"] .model-route-primary').click();
+  await page.locator('#save').click();
+  await expect(page.locator('#save-bar')).toContainText('设置已保存');
+  await page.reload({ waitUntil: 'load' });
+  await page.getByRole('tab', { name: '模型' }).click();
+  await expect(deepseek.locator('[data-provider-route-role]')).toHaveText('当前主模型');
+  await expect(zhipu.locator('[data-provider-route-role]')).toHaveText('备用 1');
+  expect(runtimeErrors, 'Dynamic provider headings should not emit runtime errors').toEqual([]);
+
+  await page.close();
+});

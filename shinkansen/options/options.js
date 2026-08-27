@@ -88,6 +88,12 @@ const DATE_TIME_WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 const VALID_TARGET_LANGUAGES = ['zh-CN', 'en', 'ja', 'zh-TW', 'ko', 'fr', 'es'];
 const MODEL_CHOICE_SEPARATOR = ':';
 const MODEL_PROVIDER_LABELS = { deepseek: 'DeepSeek', sensenova: 'SenseNova', zhipu: '智谱', gemini: 'Gemini' };
+const MODEL_PROVIDER_DESCRIPTIONS = {
+  deepseek: 'DeepSeek API',
+  sensenova: '商汤大模型服务',
+  zhipu: '官方标准 API',
+  gemini: 'Gemini API',
+};
 const PROVIDER_DEFAULT_MODELS = {
   deepseek: ['deepseek-v4-flash', 'deepseek-v4-pro'],
   sensenova: ['sensenova-6.7-flash-lite', 'sensenova-u1-fast', 'deepseek-v4-flash'],
@@ -357,6 +363,30 @@ function syncModelRoutesToEditors() {
   }
 }
 
+function renderProviderRouteHeadings() {
+  const routes = cloneModelRoutes();
+  for (const [engine, description] of Object.entries(MODEL_PROVIDER_DESCRIPTIONS)) {
+    const block = document.querySelector(`.model-provider-block[data-provider="${engine}"]`);
+    const roleElement = block?.querySelector('[data-provider-route-role]');
+    const modelElement = block?.querySelector('[data-provider-route-model]');
+    if (!block || !roleElement || !modelElement) continue;
+
+    const providerRoutes = routes.filter(route => route.engine === engine);
+    const primary = providerRoutes.find(route => route.role === 'primary');
+    const activeRoute = primary || providerRoutes[0];
+    if (!activeRoute) {
+      block.dataset.routeStatus = 'unconfigured';
+      roleElement.textContent = '未配置';
+      modelElement.textContent = description;
+      continue;
+    }
+
+    block.dataset.routeStatus = primary ? 'primary' : 'backup';
+    roleElement.textContent = primary ? '当前主模型' : modelRouteLabel(activeRoute);
+    modelElement.textContent = activeRoute.model || description;
+  }
+}
+
 function renderSelectionModelRoleChoices(selectedRoles = []) {
   const container = $('selection-model-role-list');
   if (!container) return;
@@ -375,6 +405,7 @@ function renderSelectionModelRoleChoices(selectedRoles = []) {
 
 function syncModelRoutesToDependentOptions() {
   syncModelRoutesToEditors();
+  renderProviderRouteHeadings();
   const currentSelection = getCheckedValues('selectionModelRole', []);
   renderSelectionModelRoleChoices(currentSelection);
 }

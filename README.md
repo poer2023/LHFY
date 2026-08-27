@@ -4,7 +4,7 @@
 
 ## 从 GitHub Release 安装
 
-1. 在 GitHub Releases 下载 `LHFY-v1.0.12.zip`
+1. 在 GitHub Releases 下载 `LHFY-v1.0.13.zip`
 2. 解压 ZIP，得到包含 `manifest.json` 的 `LHFY/` 文件夹
 3. 打开 Chrome，进入 `chrome://extensions/`
 4. 打开右上角“开发者模式”

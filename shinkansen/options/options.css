@@ -887,6 +887,7 @@ section.dirty-field {
 .model-provider-heading {
   display: flex;
   align-items: baseline;
+  flex-wrap: wrap;
   gap: 10px;
   min-height: 24px;
 }
@@ -899,8 +900,10 @@ section.dirty-field {
 }
 
 .model-provider-subtitle {
+  min-width: 0;
   color: var(--sk-muted);
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .model-provider-tag,
@@ -922,9 +925,16 @@ section.dirty-field {
 .model-provider-tag {
   border-color: var(--sk-ink);
   color: var(--sk-ink);
+  white-space: nowrap;
 }
 
-.model-provider-block[data-provider="gemini"] .model-provider-tag {
+.model-provider-block[data-route-status="primary"] .model-provider-tag {
+  border-color: var(--sk-ok);
+  background: #f0fdf4;
+  color: var(--sk-ok);
+}
+
+.model-provider-block[data-route-status="unconfigured"] .model-provider-tag {
   border-color: var(--sk-line);
   color: var(--sk-muted);
 }

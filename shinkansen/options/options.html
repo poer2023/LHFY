@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LHFY 设置</title>
-  <link rel="stylesheet" href="options.css?v=1.0.12">
+  <link rel="stylesheet" href="options.css?v=1.0.13">
 </head>
 <body>
   <!-- v0.94: 保存状态提示条（fixed 在页面顶端） -->
@@ -357,14 +357,14 @@
 
     </div><!-- /tab-selection -->
 
-    <!-- ═══ 模型分页（主路径 DeepSeek，Gemini 保留备用） ═══ -->
+    <!-- ═══ 模型分页（供应商状态由当前模型路由实时渲染） ═══ -->
     <div id="tab-gemini" class="tab-panel" role="tabpanel" aria-labelledby="tab-gemini-tab" data-title="模型" hidden>
 
     <section class="model-provider-block" data-provider="deepseek">
       <div class="model-provider-heading">
         <h2>DeepSeek</h2>
-        <span class="model-provider-tag">默认</span>
-        <span class="model-provider-subtitle">主翻译引擎</span>
+        <span class="model-provider-tag" data-provider-route-role>未配置</span>
+        <span class="model-provider-subtitle" data-provider-route-model>DeepSeek API</span>
       </div>
 
       <div class="model-setting-item">
@@ -410,8 +410,8 @@
     <section class="model-provider-block" data-provider="sensenova">
       <div class="model-provider-heading">
         <h2>SenseNova</h2>
-        <span class="model-provider-tag">OpenAI Compatible</span>
-        <span class="model-provider-subtitle">商汤大模型服务</span>
+        <span class="model-provider-tag" data-provider-route-role>未配置</span>
+        <span class="model-provider-subtitle" data-provider-route-model>商汤大模型服务</span>
       </div>
 
       <div class="model-setting-item">
@@ -457,8 +457,8 @@
     <section class="model-provider-block" data-provider="zhipu">
       <div class="model-provider-heading">
         <h2>智谱</h2>
-        <span class="model-provider-tag">GLM-5.3-Flash</span>
-        <span class="model-provider-subtitle">官方标准 API</span>
+        <span class="model-provider-tag" data-provider-route-role>未配置</span>
+        <span class="model-provider-subtitle" data-provider-route-model>官方标准 API</span>
       </div>
 
       <div class="model-setting-item">
@@ -498,8 +498,8 @@
     <section class="model-provider-block" data-provider="gemini">
       <div class="model-provider-heading">
         <h2>Gemini</h2>
-        <span class="model-provider-tag">备用</span>
-        <span class="model-provider-subtitle">备用模型服务</span>
+        <span class="model-provider-tag" data-provider-route-role>未配置</span>
+        <span class="model-provider-subtitle" data-provider-route-model>Gemini API</span>
       </div>
 
       <div class="model-setting-item">
@@ -1071,7 +1071,7 @@
 
   </div>
 
-  <script src="../lib/vendor/chart.min.js?v=1.0.12"></script>
-  <script type="module" src="options.js?v=1.0.12"></script>
+  <script src="../lib/vendor/chart.min.js?v=1.0.13"></script>
+  <script type="module" src="options.js?v=1.0.13"></script>
 </body>
 </html>

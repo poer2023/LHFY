@@ -1,5 +1,44 @@
 # LHFY UI Acceptance Contract
 
+## 2026-08-27：模型页实时显示主备路由
+
+### Scope
+
+- Target: 设置页「模型」中四个供应商标题的角色与模型提示。
+- User job: 不离开模型页即可看清当前真正的主模型与备用顺序，不把安装默认值或旧静态文案误认为实时路由。
+- Files: `shinkansen/options/options.html`、`options.js`、`options.css`、版本与对应 UI 测试；不修改已保存的 API Key、模型路由、用量历史或新安装默认路由。
+
+### Information Contract
+
+- 当前主供应商显示「当前主模型」与实际模型 ID；当前配置为 `智谱 / glm-5.3-flash` 时，智谱卡片必须显示这一状态。
+- 已加入路由的其他供应商按真实顺序显示「备用 N」与实际模型 ID；当前 DeepSeek 必须显示「备用 1 / deepseek-v4-flash」。
+- 未加入路由的供应商显示「未配置」与中性的服务说明；不得再把 DeepSeek 或 Gemini 的角色写死为「默认」「主翻译引擎」或「备用」。
+- 在常规设置中调整主备路由时，模型页状态立即同步；保存与刷新后保持一致。
+- 源码新安装/恢复默认仍为 `DeepSeek / deepseek-v4-flash`，本轮只消除“安装默认”和“当前主模型”的文案混淆。
+
+### Verification
+
+- Real Chrome: Reload 后模型页显示智谱为当前主模型、DeepSeek 为备用 1；常规设置仍显示同一路由，Key 保持已填写且全程不读取明文。
+- Automated: 在扩展上下文预置智谱主路由后，断言四个供应商标题按实际主备状态渲染，且页面不存在旧的 DeepSeek 静态默认文案。
+- Visual: 桌面与 390px 设置页无水平溢出，状态标签不换行挤压标题。
+- Commands:
+
+```bash
+npx playwright test test/ui-extension-pages.spec.js
+npm run test:jest
+npm run test:unit
+npm run test:regression
+npm run package:extension
+git diff --check
+```
+
+### Done Means
+
+- [x] 智谱卡片准确显示当前主模型 `glm-5.3-flash`。
+- [x] DeepSeek 卡片准确显示备用 1，而不是默认主引擎。
+- [x] 主备调整、保存与刷新后的状态一致。
+- [x] 桌面/移动视觉证据、自动化测试、安装包、本机 Reload 与 GitHub 发布完成。
+
 ## 2026-08-27：YouTube 字幕跟随主模型
 
 ### Scope
