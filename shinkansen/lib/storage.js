@@ -293,12 +293,14 @@ export const DEFAULT_SETTINGS = {
     debugToast:    false,        // v1.2.14: 顯示字幕翻譯即時狀態面板（debug 用）
     onTheFly:      false,        // v1.2.49: cache miss 時是否送 on-the-fly API 翻譯（預設關閉）
     // preserveLineBreaks 已於 v1.2.38 移除 toggle，改為永遠 true（content-youtube.js 硬編碼）
-    // v1.4.0: 字幕翻譯引擎——'deepseek'（預設）、'gemini' 或 'google'
-    engine: 'deepseek',
-    // v1.2.39: 獨立模型設定——空字串表示與主模型相同
+    // v1.0.11: 字幕翻譯預設跟隨主模型；使用者仍可選擇獨立 provider。
+    engine: 'primary',
+    // v1.2.39: 獨立模型設定——空字串表示使用所選路由的預設模型
     model: '',
     // v1.2.39: 獨立計價——null 表示與主模型計價相同；設定後用於字幕費用計算
     pricing: null,
+    // v1.0.11: 區分舊版隱含 DeepSeek 預設與新版顯式路由選擇。
+    routeModeVersion: 2,
   },
   // v0.35 新增：並行翻譯 rate limiter 設定
   // tier 對應本地限流檔位(free / tier1 / tier2),決定 RPM/TPM/RPD 上限
@@ -361,6 +363,55 @@ export const DEFAULT_SETTINGS = {
     maxChars: 5000,
   },
 };
+
+export const YOUTUBE_ROUTE_MODE_VERSION = 2;
+const YOUTUBE_ENGINES = new Set(['primary', 'deepseek', 'sensenova', 'zhipu', 'gemini', 'google']);
+
+/**
+ * 將舊版 YouTube 字幕路由升級到明確的「跟隨主模型」語意。
+ *
+ * 舊版 UI 同時把 engine 預設成 deepseek、model 空值描述成「與文章翻譯相同」，
+ * 兩者實際互相矛盾。只遷移沒有新版 marker、沒有獨立模型/計價的舊預設組合；
+ * 已明確選擇其他 provider、模型或計價的使用者設定保持不變。
+ */
+export function normalizeSavedYouTubeSubtitle(savedYtSubtitle) {
+  const raw = savedYtSubtitle && typeof savedYtSubtitle === 'object'
+    ? savedYtSubtitle
+    : {};
+  const hasCurrentRouteSemantics = Number(raw.routeModeVersion) >= YOUTUBE_ROUTE_MODE_VERSION;
+  const rawModel = typeof raw.model === 'string' ? raw.model.trim() : '';
+  const isLegacyImplicitDefault = !hasCurrentRouteSemantics
+    && (!raw.engine || raw.engine === 'deepseek')
+    && !rawModel
+    && raw.pricing == null;
+  const requestedEngine = isLegacyImplicitDefault ? 'primary' : raw.engine;
+  const engine = YOUTUBE_ENGINES.has(requestedEngine)
+    ? requestedEngine
+    : DEFAULT_SETTINGS.ytSubtitle.engine;
+
+  return {
+    ...DEFAULT_SETTINGS.ytSubtitle,
+    ...raw,
+    engine,
+    model: engine === 'primary' ? '' : rawModel,
+    pricing: engine === 'primary' ? null : normalizeSavedOptionalPricing(raw.pricing),
+    routeModeVersion: YOUTUBE_ROUTE_MODE_VERSION,
+  };
+}
+
+/** Resolve the actual provider override used by the subtitle background handler. */
+export function resolveYouTubeSubtitleRoute(settings) {
+  const yt = normalizeSavedYouTubeSubtitle(settings?.ytSubtitle);
+  const followsPrimary = yt.engine === 'primary';
+  const primaryEngine = ['deepseek', 'sensenova', 'zhipu', 'gemini'].includes(settings?.primaryEngine)
+    ? settings.primaryEngine
+    : DEFAULT_SETTINGS.modelRouting.primary.engine;
+  return {
+    engine: followsPrimary ? primaryEngine : yt.engine,
+    model: followsPrimary ? '' : yt.model,
+    followsPrimary,
+  };
+}
 
 // v0.62 起：apiKey 改存 browser.storage.local，不走 Google 帳號跨裝置同步。
 // v1.5.0 起：DeepSeek 與 Gemini 使用兩個獨立 local key；舊 apiKey 視為 Gemini key 遷移。
@@ -432,12 +483,8 @@ export async function getSettings() {
     pricing: normalizeSavedPricing(saved.pricing),
     domainRules: { ...DEFAULT_SETTINGS.domainRules, ...(saved.domainRules || {}) },
     glossary: { ...DEFAULT_SETTINGS.glossary, ...(saved.glossary || {}) },
-    // v1.2.39: 深層 merge ytSubtitle，確保新欄位（model / pricing）有預設值
-    ytSubtitle: {
-      ...DEFAULT_SETTINGS.ytSubtitle,
-      ...(saved.ytSubtitle || {}),
-      pricing: normalizeSavedOptionalPricing(saved.ytSubtitle?.pricing),
-    },
+    // v1.0.11: 深層 merge 並遷移舊版隱含 DeepSeek 預設為「跟隨主模型」。
+    ytSubtitle: normalizeSavedYouTubeSubtitle(saved.ytSubtitle),
     inputTranslate: { ...DEFAULT_SETTINGS.inputTranslate, ...(saved.inputTranslate || {}) },
     quickTranslate: { ...DEFAULT_SETTINGS.quickTranslate, ...(saved.quickTranslate || {}) },
     selectionTranslate: normalizeSavedSelectionTranslate(saved.selectionTranslate),
@@ -449,6 +496,9 @@ export async function getSettings() {
   };
   // 只迁移“完全等于旧默认值”的内置 prompt；用户自行修改过的内容一律保留。
   const promptMigrationPatch = {};
+  if (saved.ytSubtitle && !(Number(saved.ytSubtitle.routeModeVersion) >= YOUTUBE_ROUTE_MODE_VERSION)) {
+    promptMigrationPatch.ytSubtitle = merged.ytSubtitle;
+  }
   for (const configKey of ['deepseekConfig', 'sensenovaConfig', 'zhipuConfig', 'geminiConfig']) {
     if (merged[configKey].systemInstruction === LEGACY_DEFAULT_SYSTEM_PROMPT) {
       merged[configKey].systemInstruction = DEFAULT_SYSTEM_PROMPT;

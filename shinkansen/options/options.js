@@ -9,6 +9,8 @@ import {
   DEFAULT_SUBTITLE_SYSTEM_PROMPT,
   normalizeSavedOptionalPricing,
   normalizeSavedPricing,
+  normalizeSavedYouTubeSubtitle,
+  YOUTUBE_ROUTE_MODE_VERSION,
 } from '../lib/storage.js';
 import { TIER_LIMITS } from '../lib/tier-limits.js';
 import { formatTokens, formatMoneyFromUSD, normalizeCurrencyDisplay, normalizeUsdCnyRate } from '../lib/format.js';
@@ -1138,11 +1140,7 @@ async function load() {
     },
     geminiConfig: { ...DEFAULTS.geminiConfig, ...(saved.geminiConfig || {}) },
     pricing: normalizeSavedPricing(saved.pricing),
-    ytSubtitle: {
-      ...DEFAULTS.ytSubtitle,
-      ...(saved.ytSubtitle || {}),
-      pricing: normalizeSavedOptionalPricing(saved.ytSubtitle?.pricing),
-    },
+    ytSubtitle: normalizeSavedYouTubeSubtitle(saved.ytSubtitle),
     inputTranslate: { ...DEFAULTS.inputTranslate, ...(saved.inputTranslate || {}) },
     quickTranslate: { ...DEFAULTS.quickTranslate, ...(saved.quickTranslate || {}) },
     selectionTranslate: {
@@ -1157,6 +1155,9 @@ async function load() {
     zhipuApiKey,
     geminiApiKey: geminiApiKey || legacyApiKey,
   };
+  if (saved.ytSubtitle && !(Number(saved.ytSubtitle.routeModeVersion) >= YOUTUBE_ROUTE_MODE_VERSION)) {
+    await browser.storage.sync.set({ ytSubtitle: s.ytSubtitle });
+  }
   lastLoadedSettings = s;
   providerModelCatalog = normalizeProviderModelCatalog(s.modelCatalog);
   modelRoutes = normalizeModelRoutesFromRouting(s.modelRouting);
@@ -1275,7 +1276,7 @@ async function load() {
   const yt = { ...DEFAULTS.ytSubtitle, ...(s.ytSubtitle || {}) };
   // v1.4.0: 字幕翻譯引擎
   const ytEngineEl = $('ytEngine');
-  if (ytEngineEl) ytEngineEl.value = yt.engine || 'deepseek';
+  if (ytEngineEl) ytEngineEl.value = yt.engine || 'primary';
   $('ytAutoTranslate').checked       = yt.autoTranslate       === true;
   $('ytDebugToast').checked          = yt.debugToast          === true;
   $('ytOnTheFly').checked            = yt.onTheFly            === true;  // v1.2.49
@@ -1293,6 +1294,7 @@ async function load() {
     ytModelSel.value = '';
   }
   setYtPricingInputsFromUSD(yt.pricing);
+  updateYtRouteControls();
 
   // v1.4.13: 三組 preset 快速鍵
   const presets = Array.isArray(s.translatePresets) && s.translatePresets.length > 0
@@ -1482,7 +1484,7 @@ async function save() {
     },
     // v1.2.11: YouTube 字幕設定
     ytSubtitle: {
-      engine: ($('ytEngine')?.value || 'deepseek'),  // v1.4.0
+      engine: ($('ytEngine')?.value || 'primary'),
       autoTranslate:      $('ytAutoTranslate').checked,
       debugToast:         $('ytDebugToast').checked,
       onTheFly:           $('ytOnTheFly').checked,          // v1.2.49
@@ -1492,8 +1494,9 @@ async function save() {
       temperature:  Number($('ytTemperature').value)  ?? 1,
       systemPrompt: $('ytSystemPrompt').value || DEFAULT_SUBTITLE_SYSTEM_PROMPT,
       // v1.2.39: 獨立模型 + 計價
-      model: $('ytModel').value || '',
-      pricing: readYtPricingInputsAsUSD(),
+      model: $('ytEngine')?.value === 'primary' ? '' : ($('ytModel').value || ''),
+      pricing: $('ytEngine')?.value === 'primary' ? null : readYtPricingInputsAsUSD(),
+      routeModeVersion: YOUTUBE_ROUTE_MODE_VERSION,
     },
     // v1.4.13: 三組 preset 快速鍵
     translatePresets: [1, 2, 3].map(slot => {
@@ -1555,6 +1558,25 @@ $('yt-reset-prompt').addEventListener('click', () => {
   $('ytSystemPrompt').value = DEFAULT_SUBTITLE_SYSTEM_PROMPT;
   markDirty(); // 值已變更，標記為未儲存
 });
+
+function updateYtRouteControls({ clearFollowValues = false } = {}) {
+  const engine = $('ytEngine')?.value || 'primary';
+  const followsPrimary = engine === 'primary';
+  const model = $('ytModel');
+  const inputPrice = $('ytInputPerMTok');
+  const outputPrice = $('ytOutputPerMTok');
+  if (followsPrimary && clearFollowValues) {
+    model.value = '';
+    inputPrice.value = '';
+    outputPrice.value = '';
+  }
+  model.disabled = followsPrimary;
+  inputPrice.disabled = followsPrimary;
+  outputPrice.disabled = followsPrimary;
+  refreshCustomSelects();
+}
+
+$('ytEngine').addEventListener('change', () => updateYtRouteControls({ clearFollowValues: true }));
 
 // v1.4.13: preset engine 下拉切換時隱藏/顯示 model row
 for (const slot of [1, 2, 3]) {

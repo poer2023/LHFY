@@ -4,7 +4,7 @@ import { getShinkansenFrameEvaluators } from './helpers/run-inject.js';
 const FIXTURE = 'iframe-content-scripts.html';
 const EXPECTED_ROLES = ['child', 'related', 'top'];
 
-test('v1.0.10 content scripts load in normal and related frames and receive tab broadcasts', async ({
+test('v1.0.11 content scripts load in normal and related frames and receive tab broadcasts', async ({
   context,
   localServer,
 }) => {
@@ -38,7 +38,7 @@ test('v1.0.10 content scripts load in normal and related frames and receive tab 
 
   expect(frameFacts.map((fact) => fact.role).sort()).toEqual(EXPECTED_ROLES);
   for (const fact of frameFacts) {
-    expect(fact.version).toBe('1.0.10');
+    expect(fact.version).toBe('1.0.11');
     expect(fact.hasNamespace).toBe(true);
     expect(fact.hasDebugApi).toBe(true);
   }

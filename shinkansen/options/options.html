@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LHFY 设置</title>
-  <link rel="stylesheet" href="options.css?v=1.0.10">
+  <link rel="stylesheet" href="options.css?v=1.0.11">
 </head>
 <body>
   <!-- v0.94: 保存状态提示条（fixed 在页面顶端） -->
@@ -980,13 +980,14 @@
       <label>
         引擎
         <select id="ytEngine">
-          <option value="deepseek">DeepSeek（默认，需要 API Key）</option>
+          <option value="primary">跟随主模型（推荐）</option>
+          <option value="deepseek">DeepSeek（需要 API Key）</option>
           <option value="sensenova">SenseNova（需要 API Key）</option>
           <option value="zhipu">智谱 GLM-5.3-Flash（需要 API Key）</option>
           <option value="gemini">Gemini（备用，需要 API Key）</option>
           <option value="google">Google Translate（免费，速度较快，不需 API Key）</option>
         </select>
-        <small class="muted critical-help">选择 Google Translate 时，下方模型、计价、Prompt 设置均不生效（Google MT 不支持自定义 Prompt）。</small>
+        <small class="muted critical-help" id="yt-engine-help">选择“跟随主模型”后，更换主模型无需在这里重复配置。选择 Google Translate 时，下方模型、计价、Prompt 设置均不生效。</small>
       </label>
     </section>
 
@@ -1021,7 +1022,7 @@
       <label>
         模型
         <select id="ytModel">
-          <option value="">（与文章翻译相同）</option>
+          <option value="">（使用所选引擎的默认模型）</option>
           <option value="deepseek-v4-flash">deepseek-v4-flash（¥0.956 / ¥0.019 cache / ¥1.91）— 推荐</option>
           <option value="deepseek-v4-pro">deepseek-v4-pro（¥2.97 / ¥0.025 cache / ¥5.94）— 更强</option>
           <option value="sensenova-6.7-flash-lite">sensenova-6.7-flash-lite</option>
@@ -1070,7 +1071,7 @@
 
   </div>
 
-  <script src="../lib/vendor/chart.min.js?v=1.0.10"></script>
-  <script type="module" src="options.js?v=1.0.10"></script>
+  <script src="../lib/vendor/chart.min.js?v=1.0.11"></script>
+  <script type="module" src="options.js?v=1.0.11"></script>
 </body>
 </html>

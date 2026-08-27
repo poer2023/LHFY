@@ -1560,11 +1560,14 @@
     YT.sessionUsage.segments        += batchTexts;
     YT.sessionUsage.cacheHits       += u.cacheHits       || 0;
 
-    // 取得本次使用的模型名稱（from config，若設定了 ytModel 就帶入）
-    const engine = YT.config?.engine || 'deepseek';
-    const model = engine === 'google'
+    // 使用背景實際回傳的 provider/model；設定頁可能是「跟隨主模型」，不能靠原始設定猜測。
+    const configuredEngine = YT.config?.engine;
+    const engine = u.engine
+      || (configuredEngine === 'primary' ? undefined : configuredEngine)
+      || 'deepseek';
+    const model = u.model || (engine === 'google'
       ? 'google-translate'
-      : ((YT.config?.model) || undefined);
+      : ((YT.config?.model) || undefined));
 
     browser.runtime.sendMessage({
       type: 'LOG_USAGE',

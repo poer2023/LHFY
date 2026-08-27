@@ -79,3 +79,51 @@ test('Zhipu setup only asks for a key and saves a locked GLM-5.3-Flash route', a
   await popupPage.close();
   await page.close();
 });
+
+test('legacy YouTube default follows the selected primary route without touching the saved key', async ({ context, extensionId }) => {
+  const page = await context.newPage();
+  await page.goto(`chrome-extension://${extensionId}/options/options.html`, { waitUntil: 'load' });
+  await page.evaluate(async () => {
+    await chrome.storage.local.set({ zhipuApiKey: 'keep-this-local-key' });
+    await chrome.storage.sync.set({
+      modelRouting: {
+        primary: { engine: 'zhipu', model: 'glm-5.3-flash' },
+        backup: { engine: 'deepseek', model: 'deepseek-v4-flash' },
+        routes: [
+          { role: 'primary', engine: 'zhipu', model: 'glm-5.3-flash' },
+          { role: 'backup1', engine: 'deepseek', model: 'deepseek-v4-flash' },
+        ],
+      },
+      ytSubtitle: {
+        engine: 'deepseek',
+        model: '',
+        pricing: null,
+        autoTranslate: true,
+      },
+    });
+  });
+  await page.reload({ waitUntil: 'load' });
+
+  await page.getByRole('tab', { name: 'YouTube 字幕' }).click();
+  await expect(page.locator('#ytEngine')).toHaveValue('primary');
+  await expect(page.locator('#ytEngine + .custom-select .custom-select-trigger')).toContainText('跟随主模型');
+  await expect(page.locator('#ytModel')).toBeDisabled();
+  await expect(page.locator('#yt-engine-help')).toContainText('更换主模型无需在这里重复配置');
+
+  const stored = await page.evaluate(async () => ({
+    sync: await chrome.storage.sync.get(['ytSubtitle', 'modelRouting']),
+    local: await chrome.storage.local.get(['zhipuApiKey']),
+  }));
+  expect(stored.sync.ytSubtitle).toMatchObject({
+    engine: 'primary',
+    model: '',
+    pricing: null,
+    routeModeVersion: 2,
+  });
+  expect(stored.sync.modelRouting.primary).toEqual({ engine: 'zhipu', model: 'glm-5.3-flash' });
+  expect(stored.local.zhipuApiKey).toBe('keep-this-local-key');
+  expect(stored.sync.zhipuApiKey).toBeUndefined();
+
+  await page.evaluate(() => chrome.storage.local.remove('zhipuApiKey'));
+  await page.close();
+});

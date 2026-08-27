@@ -1,5 +1,42 @@
 # LHFY UI Acceptance Contract
 
+## 2026-08-27：YouTube 字幕跟随主模型
+
+### Scope
+
+- Target: 设置页「YouTube 字幕 → 翻译引擎」、字幕请求路由与用量记录。
+- User job: 主模型选择「智谱 / glm-5.3-flash」后，YouTube 字幕默认使用同一路由；无需再配置第二次，也不改动已保存的 API Key。
+- Files: `shinkansen/lib/storage.js`、`background.js`、`content-youtube.js`、`options/*`、版本与对应测试；不清除或改写历史用量。
+
+### Interaction Contract
+
+- YouTube 引擎第一项显示「跟随主模型（推荐）」并作为新安装默认值。
+- 旧版默认组合 `DeepSeek + 空字幕模型 + 默认计价` 一次性迁移为「跟随主模型」；其他供应商、显式字幕模型或独立计价保持原值。
+- 选择「跟随主模型」时，字幕请求使用当前主路由的真实供应商与模型；主路由为智谱时必须发送 `glm-5.3-flash`。
+- 显式选择 DeepSeek、SenseNova、智谱、Gemini 或 Google Translate 时继续只使用该字幕专用路由。
+- 用量记录写入请求实际返回的 `engine` 与 `model`，不得根据旧的页面配置猜测；旧记录保持历史事实，不追溯改名。
+
+### Verification
+
+- Real Chrome: Reload 后 YouTube 引擎显示「跟随主模型（推荐）」；主模型仍为 `智谱 / glm-5.3-flash`，智谱 Key 仍存在且连接检测正常。
+- Automated: 默认值、旧配置一次性迁移、显式路由保留、字幕主路由解析与真实用量字段均有回归覆盖。
+- Commands:
+
+```bash
+npm run test:jest
+npm run test:unit
+npm run test:regression
+npm run package:extension
+git diff --check
+```
+
+### Done Means
+
+- [x] YouTube 字幕默认只配置一次主模型即可工作。
+- [x] 旧版默认配置升级后自动跟随主模型，Key 不变。
+- [x] 新字幕用量显示实际的 `glm-5.3-flash`；历史 `v4-flash` 记录不被篡改。
+- [ ] 真实 Chrome Reload、自动化测试、安装包与 GitHub 发布均完成。
+
 ## 2026-08-27：智谱 GLM-5.3-Flash 接入
 
 ### Scope

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "LHFY",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "description": "快速、可信且节省 token 的网页与字幕翻译扩展。",
   "default_locale": "zh_CN",
   "icons": {

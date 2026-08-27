@@ -36,7 +36,10 @@ const {
   DEFAULT_SETTINGS,
   DEFAULT_SYSTEM_PROMPT,
   LEGACY_DEFAULT_SYSTEM_PROMPT,
+  YOUTUBE_ROUTE_MODE_VERSION,
   getSettings,
+  normalizeSavedYouTubeSubtitle,
+  resolveYouTubeSubtitleRoute,
   setSettings,
 } = await import('../../shinkansen/lib/storage.js');
 
@@ -111,4 +114,64 @@ test('Zhipu key stays local while endpoint, model and reasoning settings stay lo
     systemInstruction: '我的翻译规则',
   });
   expect(settings.zhipuConfig.baseUrl).toBeUndefined();
+});
+
+test('legacy implicit YouTube DeepSeek default migrates once to follow the Zhipu primary route', async () => {
+  syncStore = {
+    modelRouting: {
+      primary: { engine: 'zhipu', model: 'glm-5.3-flash' },
+      backup: { engine: 'deepseek', model: 'deepseek-v4-flash' },
+      routes: [
+        { role: 'primary', engine: 'zhipu', model: 'glm-5.3-flash' },
+        { role: 'backup1', engine: 'deepseek', model: 'deepseek-v4-flash' },
+      ],
+    },
+    ytSubtitle: {
+      ...DEFAULT_SETTINGS.ytSubtitle,
+      engine: 'deepseek',
+      model: '',
+      pricing: null,
+    },
+  };
+  delete syncStore.ytSubtitle.routeModeVersion;
+  localStore.zhipuApiKey = 'existing-user-key';
+
+  const settings = await getSettings();
+  const route = resolveYouTubeSubtitleRoute(settings);
+
+  expect(settings.ytSubtitle).toMatchObject({
+    engine: 'primary',
+    model: '',
+    pricing: null,
+    routeModeVersion: YOUTUBE_ROUTE_MODE_VERSION,
+  });
+  expect(route).toEqual({ engine: 'zhipu', model: '', followsPrimary: true });
+  expect(syncStore.ytSubtitle.engine).toBe('primary');
+  expect(syncStore.ytSubtitle.routeModeVersion).toBe(YOUTUBE_ROUTE_MODE_VERSION);
+  expect(localStore.zhipuApiKey).toBe('existing-user-key');
+  expect(syncStore.zhipuApiKey).toBeUndefined();
+  expect(syncWrites).toHaveLength(1);
+});
+
+test('explicit YouTube provider or model survives the route migration', () => {
+  const explicitZhipu = normalizeSavedYouTubeSubtitle({
+    engine: 'zhipu',
+    model: '',
+    pricing: null,
+  });
+  const explicitDeepSeekModel = normalizeSavedYouTubeSubtitle({
+    engine: 'deepseek',
+    model: 'deepseek-v4-pro',
+    pricing: null,
+  });
+  const currentExplicitDeepSeek = normalizeSavedYouTubeSubtitle({
+    engine: 'deepseek',
+    model: '',
+    pricing: null,
+    routeModeVersion: YOUTUBE_ROUTE_MODE_VERSION,
+  });
+
+  expect(explicitZhipu).toMatchObject({ engine: 'zhipu', model: '' });
+  expect(explicitDeepSeekModel).toMatchObject({ engine: 'deepseek', model: 'deepseek-v4-pro' });
+  expect(currentExplicitDeepSeek).toMatchObject({ engine: 'deepseek', model: '' });
 });

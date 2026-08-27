@@ -19,7 +19,12 @@ import {
 } from './lib/deepseek.js';
 import { ZHIPU_MODEL, ZHIPU_MODEL_CONFIG } from './lib/provider-constants.js';
 import { translateGoogleBatch } from './lib/google-translate.js';
-import { getSettings, DEFAULT_SETTINGS, DEFAULT_SUBTITLE_SYSTEM_PROMPT } from './lib/storage.js';
+import {
+  getSettings,
+  DEFAULT_SETTINGS,
+  DEFAULT_SUBTITLE_SYSTEM_PROMPT,
+  resolveYouTubeSubtitleRoute,
+} from './lib/storage.js';
 import { debugLog, getLogs, clearLogs, getPersistedLogs, clearPersistedLogs } from './lib/logger.js';
 import * as cache from './lib/cache.js';
 import { RateLimiter } from './lib/rate-limiter.js';
@@ -727,13 +732,13 @@ const messageHandlers = {
         settingsMs: _settingsMs,   // getSettings() 耗時（首次可能較慢）
       });
       const yt = s.ytSubtitle || {};
-      const engine = yt.engine || s.primaryEngine || 'deepseek';
+      const route = resolveYouTubeSubtitleRoute(s);
       const providerOverrides = {
-        engine,
+        engine: route.engine,
         systemInstruction: yt.systemPrompt || DEFAULT_SUBTITLE_SYSTEM_PROMPT,
         temperature: yt.temperature ?? 0.1,
       };
-      if (yt.model) providerOverrides.model = yt.model;
+      if (route.model) providerOverrides.model = route.model;
       // ytSubtitle.pricing 非空時傳入，讓 handleTranslate 用正確計價計算費用
       const pricingOverride = (yt.pricing && yt.pricing.inputPerMTok != null) ? yt.pricing : null;
       return handleTranslate(payload, sender, providerOverrides, pricingOverride, '_yt');
