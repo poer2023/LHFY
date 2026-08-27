@@ -66,6 +66,8 @@ export function getLimitsForSettings(settings) {
     ? (settings?.geminiConfig?.model || 'gemini-3-flash-preview')
     : primaryEngine === 'sensenova'
       ? (settings?.sensenovaConfig?.model || 'sensenova-6.7-flash-lite')
+    : primaryEngine === 'zhipu'
+      ? (settings?.zhipuConfig?.model || 'glm-5.3-flash')
     : (settings?.deepseekConfig?.model || 'deepseek-v4-flash');
   const tierTable = TIER_LIMITS[tier];
   const base = (tierTable && tierTable[model]) || FALLBACK_LIMITS;

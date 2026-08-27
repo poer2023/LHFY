@@ -4,7 +4,7 @@
 
 ## 从 GitHub Release 安装
 
-1. 在 GitHub Releases 下载 `LHFY-v1.0.9.zip`
+1. 在 GitHub Releases 下载 `LHFY-v1.0.10.zip`
 2. 解压 ZIP，得到包含 `manifest.json` 的 `LHFY/` 文件夹
 3. 打开 Chrome，进入 `chrome://extensions/`
 4. 打开右上角“开发者模式”
@@ -29,7 +29,7 @@
 2. 打开右上角“开发者模式”
 3. 点击“加载已解压的扩展程序”
 4. 选择本仓库里的 `shinkansen/` 文件夹
-5. 打开扩展设置页，填入 DeepSeek API Key
+5. 打开扩展设置页，填入所选服务的 API Key
 
 ## 发布打包
 
@@ -47,7 +47,8 @@ ZIP 中不包含浏览器配置、翻译缓存、API Key、测试结果或本机
 ## 常用功能
 
 - 三组翻译快捷键：`Alt+A`、`Alt+S`、`Alt+D`
-- DeepSeek、Gemini 与 Google Translate 翻译引擎
+- DeepSeek、SenseNova、智谱 GLM-5.3-Flash、Gemini 与 Google Translate 翻译引擎
+- 智谱官方 Base URL 与 GLM-5.3-Flash 推荐推理参数已内置，只需填写 API Key
 - 自动跳过简体中文页面和简体中文段落
 - 繁体中文页面会作为翻译候选，转为简体中文
 - YouTube 字幕翻译

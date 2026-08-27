@@ -13,6 +13,9 @@ export const MODEL_PRICE_SOURCES = {
   'deepseek-v4-flash':             { currency: 'USD', inputPerMTok: 0.14, cachedInputPerMTok: 0.0028, outputPerMTok: 0.28 },
   // DeepSeek official limited-time 75% off price, valid until 2026-05-05 15:59 UTC.
   'deepseek-v4-pro':               { currency: 'USD', inputPerMTok: 0.435, cachedInputPerMTok: 0.003625, outputPerMTok: 0.87 },
+  // BigModel domestic API list price: https://open.bigmodel.cn/pricing
+  // The launch promotion is temporary, so estimates use the durable list price.
+  'glm-5.3-flash':                 { currency: 'CNY', inputPerMTok: 0.80, cachedInputPerMTok: 0.23, outputPerMTok: 2.80 },
   'gemini-3.1-flash-lite-preview': { currency: 'USD', inputPerMTok: 0.10, outputPerMTok: 0.30 },
   'gemini-3-flash-preview':        { currency: 'USD', inputPerMTok: 0.50, outputPerMTok: 3.00 },
   'gemini-3.1-pro-preview':        { currency: 'USD', inputPerMTok: 2.00, outputPerMTok: 12.00 },

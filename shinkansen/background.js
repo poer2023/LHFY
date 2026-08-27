@@ -15,7 +15,9 @@ import {
   buildDeepSeekModelsUrl,
   buildSenseNovaChatCompletionsUrl,
   buildSenseNovaModelsUrl,
+  buildZhipuChatCompletionsUrl,
 } from './lib/deepseek.js';
+import { ZHIPU_MODEL, ZHIPU_MODEL_CONFIG } from './lib/provider-constants.js';
 import { translateGoogleBatch } from './lib/google-translate.js';
 import { getSettings, DEFAULT_SETTINGS, DEFAULT_SUBTITLE_SYSTEM_PROMPT } from './lib/storage.js';
 import { debugLog, getLogs, clearLogs, getPersistedLogs, clearPersistedLogs } from './lib/logger.js';
@@ -51,6 +53,7 @@ const TARGET_LANGUAGES = {
 const LLM_ENGINE_LABELS = {
   deepseek: 'DeepSeek',
   sensenova: 'SenseNova',
+  zhipu: '智谱',
   gemini: 'Gemini',
 };
 
@@ -178,7 +181,7 @@ initLimiter();
 browser.storage.onChanged.addListener((changes, area) => {
   if (area !== 'sync') return;
   // 只要設定類相關欄位變動就重新套用上限
-  const relevant = ['tier', 'primaryEngine', 'modelRouting', 'deepseekConfig', 'sensenovaConfig', 'geminiConfig', 'safetyMargin', 'rpmOverride', 'tpmOverride', 'rpdOverride'];
+  const relevant = ['tier', 'primaryEngine', 'modelRouting', 'deepseekConfig', 'sensenovaConfig', 'zhipuConfig', 'geminiConfig', 'safetyMargin', 'rpmOverride', 'tpmOverride', 'rpdOverride'];
   if (relevant.some(k => k in changes)) {
     getSettings().then(settings => {
       const limits = getLimitsForSettings(settings);
@@ -575,15 +578,21 @@ function normalizeProviderModelList(provider, json) {
 
 async function getProviderRequestConfig(payload) {
   const settings = await getSettings();
-  const provider = payload?.provider === 'gemini' || payload?.provider === 'sensenova' ? payload.provider : 'deepseek';
+  const provider = ['deepseek', 'sensenova', 'zhipu', 'gemini'].includes(payload?.provider)
+    ? payload.provider
+    : 'deepseek';
   const apiKey = String(payload?.apiKey || getEngineApiKey(settings, provider) || '').trim();
   if (!apiKey) {
     throw new Error(`请先填写 ${LLM_ENGINE_LABELS[provider] || provider} API Key`);
   }
 
-  const baseUrl = String(payload?.baseUrl || getEngineConfig(settings, provider)?.baseUrl || '').trim();
+  const baseUrl = provider === 'zhipu'
+    ? ''
+    : String(payload?.baseUrl || getEngineConfig(settings, provider)?.baseUrl || '').trim();
   const providerConfig = getEngineConfig(settings, provider) || {};
-  const model = String(payload?.model || providerConfig.model || '').trim();
+  const model = provider === 'zhipu'
+    ? ZHIPU_MODEL
+    : String(payload?.model || providerConfig.model || '').trim();
   if (!model) {
     throw new Error(`请先选择 ${LLM_ENGINE_LABELS[provider] || provider} 模型`);
   }
@@ -609,6 +618,8 @@ async function handleTestModelProvider(payload) {
   const isGemini = provider === 'gemini';
   const url = isGemini
     ? buildGeminiGenerateContentUrl(baseUrl, model, apiKey)
+    : provider === 'zhipu'
+      ? buildZhipuChatCompletionsUrl()
     : provider === 'sensenova'
       ? buildSenseNovaChatCompletionsUrl(baseUrl)
     : buildDeepSeekChatCompletionsUrl(baseUrl);
@@ -623,7 +634,18 @@ async function handleTestModelProvider(payload) {
           thinkingConfig: { thinkingBudget: 0 },
         },
       }
-    : {
+    : provider === 'zhipu'
+      ? {
+          model: ZHIPU_MODEL,
+          messages: [{ role: 'user', content: '只回复 OK' }],
+          stream: false,
+          max_tokens: 64,
+          thinking: { type: 'enabled', clear_thinking: false },
+          reasoning_effort: 'max',
+          temperature: 1,
+          top_p: 0.95,
+        }
+      : {
         model,
         messages: [{ role: 'user', content: 'ping' }],
         stream: false,
@@ -648,6 +670,14 @@ async function handleTestModelProvider(payload) {
 }
 
 async function handleFetchProviderModels(payload) {
+  if (payload?.provider === 'zhipu') {
+    return {
+      ok: true,
+      provider: 'zhipu',
+      url: buildZhipuChatCompletionsUrl(),
+      models: [{ id: ZHIPU_MODEL, source: 'built-in' }],
+    };
+  }
   const { provider, apiKey, baseUrl } = await getProviderRequestConfig(payload);
   const url = provider === 'gemini'
     ? buildGeminiModelsUrl(baseUrl, apiKey)
@@ -961,24 +991,27 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 function normalizeLLMEngine(engine) {
-  return engine === 'gemini' || engine === 'sensenova' ? engine : 'deepseek';
+  return engine === 'gemini' || engine === 'sensenova' || engine === 'zhipu' ? engine : 'deepseek';
 }
 
 function getEngineApiKey(settings, engine) {
   if (engine === 'gemini') return settings.geminiApiKey || '';
   if (engine === 'sensenova') return settings.sensenovaApiKey || '';
+  if (engine === 'zhipu') return settings.zhipuApiKey || '';
   return settings.deepseekApiKey || '';
 }
 
 function getEngineConfig(settings, engine) {
   if (engine === 'gemini') return settings.geminiConfig || {};
   if (engine === 'sensenova') return settings.sensenovaConfig || {};
+  if (engine === 'zhipu') return { ...(settings.zhipuConfig || {}), ...ZHIPU_MODEL_CONFIG };
   return settings.deepseekConfig || {};
 }
 
 function getEngineConfigKey(engine) {
   if (engine === 'gemini') return 'geminiConfig';
   if (engine === 'sensenova') return 'sensenovaConfig';
+  if (engine === 'zhipu') return 'zhipuConfig';
   return 'deepseekConfig';
 }
 
@@ -1000,8 +1033,12 @@ async function handleTranslate(payload, sender, providerOverrides = {}, pricingO
     ? NAVIGATION_LABEL_TRANSLATION_CONTEXT
     : null;
   const scopedCacheTag = scopeCacheTagForTranslationContext(cacheTag, translationContext);
+  const unlockedConfig = { ...getEngineConfig(settings, engine), ...configOverrides };
+  const providerConfig = engine === 'zhipu'
+    ? { ...unlockedConfig, ...ZHIPU_MODEL_CONFIG }
+    : unlockedConfig;
   const effectiveConfig = applyTranslationContextToConfig(
-    { ...getEngineConfig(settings, engine), ...configOverrides },
+    providerConfig,
     translationContext,
   );
   const effectiveSettings = {
@@ -1189,13 +1226,13 @@ function modelRoleLabel(role) {
 }
 
 function normalizeModelRoutingRoute(raw, fallback) {
-  const engine = raw?.engine === 'gemini' || raw?.engine === 'deepseek' || raw?.engine === 'sensenova'
+  const engine = raw?.engine === 'gemini' || raw?.engine === 'deepseek' || raw?.engine === 'sensenova' || raw?.engine === 'zhipu'
     ? raw.engine
     : (fallback?.engine || 'deepseek');
   const fallbackModel = fallback.engine === engine ? fallback.model : '';
   return {
     engine,
-    model: String(raw?.model || fallbackModel || '').trim(),
+    model: engine === 'zhipu' ? ZHIPU_MODEL : String(raw?.model || fallbackModel || '').trim(),
   };
 }
 

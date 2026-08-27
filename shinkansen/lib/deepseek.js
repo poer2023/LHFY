@@ -4,37 +4,53 @@
 import { debugLog } from './logger.js';
 import { DELIMITER, packChunks, buildEffectiveSystemInstruction } from './gemini.js';
 import { parseSequencedTranslation } from './segment-protocol.js';
+import {
+  ZHIPU_BASE_URL,
+  ZHIPU_CHAT_COMPLETIONS_URL,
+  ZHIPU_MODEL,
+} from './provider-constants.js';
 
 export const DEFAULT_DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
 export const DEFAULT_SENSENOVA_BASE_URL = 'https://token.sensenova.cn/v1';
+export const DEFAULT_ZHIPU_BASE_URL = ZHIPU_BASE_URL;
 const MAX_BACKOFF_MS = 8000;
 const DEFAULT_FETCH_TIMEOUT_MS = 85_000;
 
 function providerFromSettings(settings) {
-  return settings?.primaryEngine === 'sensenova' ? 'sensenova' : 'deepseek';
+  if (settings?.primaryEngine === 'sensenova') return 'sensenova';
+  if (settings?.primaryEngine === 'zhipu') return 'zhipu';
+  return 'deepseek';
 }
 
 function providerLabel(provider) {
-  return provider === 'sensenova' ? 'SenseNova' : 'DeepSeek';
+  if (provider === 'sensenova') return 'SenseNova';
+  if (provider === 'zhipu') return '智谱';
+  return 'DeepSeek';
 }
 
 function providerDefaultBaseUrl(provider) {
-  return provider === 'sensenova' ? DEFAULT_SENSENOVA_BASE_URL : DEFAULT_DEEPSEEK_BASE_URL;
+  if (provider === 'sensenova') return DEFAULT_SENSENOVA_BASE_URL;
+  if (provider === 'zhipu') return DEFAULT_ZHIPU_BASE_URL;
+  return DEFAULT_DEEPSEEK_BASE_URL;
 }
 
 function getOpenAICompatibleConfig(settings) {
-  return providerFromSettings(settings) === 'sensenova'
-    ? (settings?.sensenovaConfig || {})
-    : (settings?.deepseekConfig || {});
+  const provider = providerFromSettings(settings);
+  if (provider === 'sensenova') return settings?.sensenovaConfig || {};
+  if (provider === 'zhipu') return settings?.zhipuConfig || {};
+  return settings?.deepseekConfig || {};
 }
 
 function getOpenAICompatibleApiKey(settings) {
-  return providerFromSettings(settings) === 'sensenova'
-    ? (settings?.sensenovaApiKey || '')
-    : (settings?.deepseekApiKey || settings?.apiKey || '');
+  const provider = providerFromSettings(settings);
+  if (provider === 'sensenova') return settings?.sensenovaApiKey || '';
+  if (provider === 'zhipu') return settings?.zhipuApiKey || '';
+  return settings?.deepseekApiKey || settings?.apiKey || '';
 }
 
 function normalizeOpenAICompatibleBaseUrl(baseUrl, provider = 'deepseek') {
+  // 智谱端点是产品合同的一部分，不接受 storage / payload 覆盖。
+  if (provider === 'zhipu') return DEFAULT_ZHIPU_BASE_URL;
   const raw = String(baseUrl || '').trim() || providerDefaultBaseUrl(provider);
   return raw.replace(/\/+$/, '');
 }
@@ -59,6 +75,22 @@ export function buildSenseNovaChatCompletionsUrl(baseUrl) {
 export function buildSenseNovaModelsUrl(baseUrl) {
   const normalized = normalizeOpenAICompatibleBaseUrl(baseUrl, 'sensenova').replace(/\/chat\/completions$/i, '');
   return `${normalized}/models`;
+}
+
+export function buildZhipuChatCompletionsUrl() {
+  return ZHIPU_CHAT_COMPLETIONS_URL;
+}
+
+function providerDefaultModel(provider) {
+  if (provider === 'sensenova') return 'sensenova-6.7-flash-lite';
+  if (provider === 'zhipu') return ZHIPU_MODEL;
+  return 'deepseek-v4-flash';
+}
+
+function providerChatCompletionsUrl(provider, baseUrl) {
+  if (provider === 'sensenova') return buildSenseNovaChatCompletionsUrl(baseUrl);
+  if (provider === 'zhipu') return buildZhipuChatCompletionsUrl();
+  return buildDeepSeekChatCompletionsUrl(baseUrl);
 }
 
 function sleep(ms) {
@@ -147,7 +179,10 @@ function usageFromResponse(json) {
   return {
     inputTokens: usage.prompt_tokens || usage.input_tokens || 0,
     outputTokens: usage.completion_tokens || usage.output_tokens || 0,
-    cachedTokens: usage.prompt_cache_hit_tokens || usage.input_cache_hit_tokens || 0,
+    cachedTokens: usage.prompt_cache_hit_tokens
+      || usage.input_cache_hit_tokens
+      || usage.prompt_tokens_details?.cached_tokens
+      || 0,
   };
 }
 
@@ -169,7 +204,14 @@ function buildRequestBody({ model, messages, config, glossaryMode = false, provi
     body.thinking = { type: thinking === 'enabled' ? 'enabled' : 'disabled' };
   }
 
-  if (provider === 'deepseek' && thinking === 'enabled') {
+  if (provider === 'zhipu') {
+    // GLM-5.3-Flash only supports enabled thinking. Keep the official model
+    // defaults locked so a legacy DeepSeek "disabled" setting cannot break it.
+    body.thinking = { type: 'enabled', clear_thinking: false };
+    body.reasoning_effort = 'max';
+    body.temperature = 1;
+    body.top_p = 0.95;
+  } else if (provider === 'deepseek' && thinking === 'enabled') {
     body.reasoning_effort = normalizeReasoningEffort(config.reasoningEffort);
   } else {
     body.temperature = Number.isFinite(Number(config.temperature)) ? Number(config.temperature) : 1;
@@ -184,8 +226,8 @@ export async function extractDeepSeekGlossary(compressedText, settings) {
   const config = getOpenAICompatibleConfig(settings);
   const { glossary: glossaryConfig } = settings;
   const apiKey = getOpenAICompatibleApiKey(settings);
-  const model = config?.model || (provider === 'sensenova' ? 'sensenova-6.7-flash-lite' : 'deepseek-v4-flash');
-  const apiUrl = provider === 'sensenova' ? buildSenseNovaChatCompletionsUrl(config?.baseUrl) : buildDeepSeekChatCompletionsUrl(config?.baseUrl);
+  const model = provider === 'zhipu' ? ZHIPU_MODEL : (config?.model || providerDefaultModel(provider));
+  const apiUrl = providerChatCompletionsUrl(provider, config?.baseUrl);
   const glossaryPrompt = glossaryConfig?.prompt || '';
   const maxTerms = glossaryConfig?.maxTerms ?? 200;
   const fetchTimeoutMs = glossaryConfig?.fetchTimeoutMs ?? 55_000;
@@ -320,8 +362,8 @@ async function translateChunk(texts, settings, glossary, fixedGlossary) {
   const provider = providerFromSettings(settings);
   const apiKey = getOpenAICompatibleApiKey(settings);
   const config = getOpenAICompatibleConfig(settings) || {};
-  const model = config.model || (provider === 'sensenova' ? 'sensenova-6.7-flash-lite' : 'deepseek-v4-flash');
-  const apiUrl = provider === 'sensenova' ? buildSenseNovaChatCompletionsUrl(config.baseUrl) : buildDeepSeekChatCompletionsUrl(config.baseUrl);
+  const model = provider === 'zhipu' ? ZHIPU_MODEL : (config.model || providerDefaultModel(provider));
+  const apiUrl = providerChatCompletionsUrl(provider, config.baseUrl);
 
   const useSeqMarkers = texts.length > 1;
   const markedTexts = useSeqMarkers

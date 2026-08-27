@@ -37,6 +37,7 @@ const {
   DEFAULT_SYSTEM_PROMPT,
   LEGACY_DEFAULT_SYSTEM_PROMPT,
   getSettings,
+  setSettings,
 } = await import('../../shinkansen/lib/storage.js');
 
 test.beforeEach(() => {
@@ -70,4 +71,44 @@ test('only exact legacy built-in system prompts migrate for existing users', asy
   expect(syncStore.geminiConfig.systemInstruction).toBe(DEFAULT_SYSTEM_PROMPT);
   expect(syncStore.sensenovaConfig.systemInstruction).toBe('我的自定义可信翻译规则');
   expect(syncWrites).toHaveLength(1);
+});
+
+test('Zhipu key stays local while endpoint, model and reasoning settings stay locked', async () => {
+  await setSettings({
+    zhipuApiKey: 'local-zhipu-key',
+    primaryEngine: 'zhipu',
+    modelRouting: {
+      primary: { engine: 'zhipu', model: 'wrong-model' },
+      backup: { engine: 'deepseek', model: 'deepseek-v4-flash' },
+      routes: [
+        { role: 'primary', engine: 'zhipu', model: 'wrong-model' },
+        { role: 'backup1', engine: 'deepseek', model: 'deepseek-v4-flash' },
+      ],
+    },
+    zhipuConfig: {
+      baseUrl: 'https://invalid.example/v1',
+      model: 'wrong-model',
+      thinking: 'disabled',
+      reasoningEffort: 'high',
+      temperature: 0,
+      topP: 0.1,
+      systemInstruction: '我的翻译规则',
+    },
+  });
+
+  expect(localStore.zhipuApiKey).toBe('local-zhipu-key');
+  expect(syncStore.zhipuApiKey).toBeUndefined();
+
+  const settings = await getSettings();
+  expect(settings.apiKey).toBe('local-zhipu-key');
+  expect(settings.modelRouting.primary).toEqual({ engine: 'zhipu', model: 'glm-5.3-flash' });
+  expect(settings.zhipuConfig).toMatchObject({
+    model: 'glm-5.3-flash',
+    thinking: 'enabled',
+    reasoningEffort: 'max',
+    temperature: 1,
+    topP: 0.95,
+    systemInstruction: '我的翻译规则',
+  });
+  expect(settings.zhipuConfig.baseUrl).toBeUndefined();
 });

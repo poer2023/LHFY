@@ -115,11 +115,19 @@ try {
     popup: path.join(outputDir, 'popup-360x640.png'),
     optionsDesktop: path.join(outputDir, 'options-1280x800.png'),
     optionsMobile: path.join(outputDir, 'options-390x844.png'),
+    modelsDesktop: path.join(outputDir, 'models-1280x800.png'),
+    modelsMobile: path.join(outputDir, 'models-390x844.png'),
   };
 
   await popup.page.screenshot({ path: screenshots.popup });
   await desktop.page.screenshot({ path: screenshots.optionsDesktop });
   await mobile.page.screenshot({ path: screenshots.optionsMobile });
+  for (const target of [desktop, mobile]) {
+    await target.page.locator('#tab-gemini-tab').click();
+    await target.page.locator('[data-provider="zhipu"]').scrollIntoViewIfNeeded();
+  }
+  await desktop.page.screenshot({ path: screenshots.modelsDesktop });
+  await mobile.page.screenshot({ path: screenshots.modelsMobile });
 
   const verification = {
     generatedAt: new Date().toISOString(),
@@ -131,6 +139,8 @@ try {
       popup: { width: 360, height: 640 },
       optionsDesktop: { width: 1280, height: 800 },
       optionsMobile: { width: 390, height: 844 },
+      modelsDesktop: { width: 1280, height: 800 },
+      modelsMobile: { width: 390, height: 844 },
     },
     runtimeErrors: {
       popup: popup.errors,

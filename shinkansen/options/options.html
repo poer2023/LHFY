@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LHFY 设置</title>
-  <link rel="stylesheet" href="options.css?v=1.0.9">
+  <link rel="stylesheet" href="options.css?v=1.0.10">
 </head>
 <body>
   <!-- v0.94: 保存状态提示条（fixed 在页面顶端） -->
@@ -199,6 +199,7 @@
           <select id="preset-engine-2">
             <option value="deepseek">DeepSeek</option>
             <option value="sensenova">SenseNova</option>
+            <option value="zhipu">智谱</option>
             <option value="gemini">Gemini</option>
             <option value="google">Google Translate</option>
           </select>
@@ -210,6 +211,7 @@
             <option value="deepseek-v4-pro">deepseek-v4-pro</option>
             <option value="sensenova-6.7-flash-lite">sensenova-6.7-flash-lite</option>
             <option value="sensenova-u1-fast">sensenova-u1-fast</option>
+            <option value="glm-5.3-flash">glm-5.3-flash</option>
             <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview</option>
             <option value="gemini-3-flash-preview">gemini-3-flash-preview</option>
             <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview</option>
@@ -224,6 +226,7 @@
         <select id="preset-engine-1">
           <option value="deepseek">DeepSeek</option>
           <option value="sensenova">SenseNova</option>
+          <option value="zhipu">智谱</option>
           <option value="gemini">Gemini</option>
           <option value="google">Google Translate</option>
         </select>
@@ -233,6 +236,7 @@
             <option value="deepseek-v4-pro">deepseek-v4-pro</option>
             <option value="sensenova-6.7-flash-lite">sensenova-6.7-flash-lite</option>
             <option value="sensenova-u1-fast">sensenova-u1-fast</option>
+            <option value="glm-5.3-flash">glm-5.3-flash</option>
             <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview</option>
             <option value="gemini-3-flash-preview">gemini-3-flash-preview</option>
             <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview</option>
@@ -241,6 +245,7 @@
         <select id="preset-engine-3">
           <option value="deepseek">DeepSeek</option>
           <option value="sensenova">SenseNova</option>
+          <option value="zhipu">智谱</option>
           <option value="gemini">Gemini</option>
           <option value="google">Google Translate</option>
         </select>
@@ -250,6 +255,7 @@
             <option value="deepseek-v4-pro">deepseek-v4-pro</option>
             <option value="sensenova-6.7-flash-lite">sensenova-6.7-flash-lite</option>
             <option value="sensenova-u1-fast">sensenova-u1-fast</option>
+            <option value="glm-5.3-flash">glm-5.3-flash</option>
             <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview</option>
             <option value="gemini-3-flash-preview">gemini-3-flash-preview</option>
             <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview</option>
@@ -445,6 +451,47 @@
           </button>
         </div>
         <div class="model-list-result provider-model-card" id="sensenova-model-list" data-provider-label="sensenova"></div>
+      </div>
+    </section>
+
+    <section class="model-provider-block" data-provider="zhipu">
+      <div class="model-provider-heading">
+        <h2>智谱</h2>
+        <span class="model-provider-tag">GLM-5.3-Flash</span>
+        <span class="model-provider-subtitle">官方标准 API</span>
+      </div>
+
+      <div class="model-setting-item">
+        <div class="model-setting-header">
+          <h3>API 密钥</h3>
+        </div>
+        <div class="setting-input-combo">
+          <input type="password" id="zhipuApiKey" aria-label="智谱 API 密钥" placeholder="粘贴您的智谱 API Key，可选">
+          <button type="button" id="toggle-zhipu-api-key" class="input-icon-btn" aria-label="显示智谱 API Key">显示</button>
+          <button type="button" id="test-zhipu" class="combo-action">检测</button>
+        </div>
+        <div class="model-setting-help">
+          <a href="https://bigmodel.cn/usercenter/proj-mgmt/apikeys" target="_blank" rel="noopener">获取密钥</a>
+          <span id="zhipu-test-status"></span>
+        </div>
+      </div>
+
+      <div class="model-setting-item">
+        <div class="model-setting-header">
+          <h3>固定配置</h3>
+        </div>
+        <div class="model-list-result provider-model-card" id="zhipu-model-list" data-provider-label="zhipu">
+          <div class="provider-model-card-header"><strong>智谱官方</strong></div>
+          <div class="provider-model-row" data-model-id="glm-5.3-flash">
+            <span class="provider-model-icon">智</span>
+            <span class="provider-model-name">glm-5.3-flash</span>
+            <span class="provider-model-meta">Base URL 已内置，只需填写 Key</span>
+          </div>
+        </div>
+        <div class="model-setting-help">
+          <a href="https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash" target="_blank" rel="noopener">官方配置文档</a>
+          <span>https://open.bigmodel.cn/api/paas/v4</span>
+        </div>
       </div>
     </section>
 
@@ -935,6 +982,7 @@
         <select id="ytEngine">
           <option value="deepseek">DeepSeek（默认，需要 API Key）</option>
           <option value="sensenova">SenseNova（需要 API Key）</option>
+          <option value="zhipu">智谱 GLM-5.3-Flash（需要 API Key）</option>
           <option value="gemini">Gemini（备用，需要 API Key）</option>
           <option value="google">Google Translate（免费，速度较快，不需 API Key）</option>
         </select>
@@ -978,6 +1026,7 @@
           <option value="deepseek-v4-pro">deepseek-v4-pro（¥2.97 / ¥0.025 cache / ¥5.94）— 更强</option>
           <option value="sensenova-6.7-flash-lite">sensenova-6.7-flash-lite</option>
           <option value="sensenova-u1-fast">sensenova-u1-fast</option>
+          <option value="glm-5.3-flash">glm-5.3-flash（¥0.80 / ¥0.23 cache / ¥2.80）</option>
           <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview（¥0.683 / ¥2.05）— 便宜，字幕质量足够</option>
           <option value="gemini-3-flash-preview">gemini-3-flash-preview（¥3.42 / ¥20.49）— 推荐</option>
           <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview（¥13.66 / ¥81.96）— 不推荐用于普通字幕</option>
@@ -1021,7 +1070,7 @@
 
   </div>
 
-  <script src="../lib/vendor/chart.min.js?v=1.0.9"></script>
-  <script type="module" src="options.js?v=1.0.9"></script>
+  <script src="../lib/vendor/chart.min.js?v=1.0.10"></script>
+  <script type="module" src="options.js?v=1.0.10"></script>
 </body>
 </html>

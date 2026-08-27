@@ -19,7 +19,7 @@ if (window.__shinkansen_loaded) {
   // ─── 共用狀態 ──────────────────────────────────────────
   SK.STATE = {
     translated: false,
-    translatedBy: null,      // v1.4.0: 'deepseek' | 'gemini' | 'google' | null
+    translatedBy: null,      // 'deepseek' | 'sensenova' | 'zhipu' | 'gemini' | 'google' | null
     translationRoute: null,  // 保持动态内容与首次翻译使用同一引擎/模型
     lastTranslationStats: null, // Popup 展示真实覆盖率与结构完整性
     translating: false,      // v0.80: 翻譯進行中（防止重複觸發 + 支援中途取消）

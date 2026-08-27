@@ -23,10 +23,11 @@
       { role: 'backup1', engine: 'gemini', model: 'gemini-3-flash-preview' },
     ],
   };
-  const MODEL_PROVIDER_LABELS = { deepseek: 'DeepSeek', sensenova: 'SenseNova', gemini: 'Gemini' };
+  const MODEL_PROVIDER_LABELS = { deepseek: 'DeepSeek', sensenova: 'SenseNova', zhipu: '智谱', gemini: 'Gemini' };
   const MODEL_PROVIDER_DEFAULTS = {
     deepseek: 'deepseek-v4-flash',
     sensenova: 'sensenova-6.7-flash-lite',
+    zhipu: 'glm-5.3-flash',
     gemini: 'gemini-3-flash-preview',
   };
   const DEFAULT_SELECTION_TRANSLATE = {
@@ -69,13 +70,15 @@
 
   function normalizeModelRoute(route, fallback) {
     const raw = route && typeof route === 'object' ? route : {};
-    const engine = raw.engine === 'gemini' || raw.engine === 'deepseek' || raw.engine === 'sensenova'
+    const engine = raw.engine === 'gemini' || raw.engine === 'deepseek' || raw.engine === 'sensenova' || raw.engine === 'zhipu'
       ? raw.engine
       : fallback.engine;
     const engineDefault = MODEL_PROVIDER_DEFAULTS[engine] || DEFAULT_MODEL_ROUTING.primary.model;
     return {
       engine,
-      model: String(raw.model || (fallback.engine === engine ? fallback.model : '') || engineDefault || '').trim(),
+      model: engine === 'zhipu'
+        ? MODEL_PROVIDER_DEFAULTS.zhipu
+        : String(raw.model || (fallback.engine === engine ? fallback.model : '') || engineDefault || '').trim(),
     };
   }
 

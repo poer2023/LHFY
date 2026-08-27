@@ -245,9 +245,21 @@ async function init() {
 
   refreshShortcutHint();
 
-  // v1.5.0 起：DeepSeek / Gemini API Key 分开存 local（不同步）
+  // 各模型服务的 API Key 分开存 local（不同步）。
   const { autoTranslate = false } = await browser.storage.sync.get(['autoTranslate']);
-  const { deepseekApiKey = '', geminiApiKey = '', apiKey: legacyApiKey = '' } = await browser.storage.local.get(['deepseekApiKey', 'geminiApiKey', 'apiKey']);
+  const {
+    deepseekApiKey = '',
+    sensenovaApiKey = '',
+    zhipuApiKey = '',
+    geminiApiKey = '',
+    apiKey: legacyApiKey = '',
+  } = await browser.storage.local.get([
+    'deepseekApiKey',
+    'sensenovaApiKey',
+    'zhipuApiKey',
+    'geminiApiKey',
+    'apiKey',
+  ]);
   const { primaryEngine = 'deepseek' } = await browser.storage.sync.get(['primaryEngine']);
   $('auto').checked = autoTranslate;
 
@@ -272,9 +284,21 @@ async function init() {
     }
   } catch { /* 非 YouTube 頁面，保持 hidden */ }
 
-  const requiredKey = primaryEngine === 'gemini' ? (geminiApiKey || legacyApiKey) : deepseekApiKey;
+  const keyByEngine = {
+    deepseek: deepseekApiKey,
+    sensenova: sensenovaApiKey,
+    zhipu: zhipuApiKey,
+    gemini: geminiApiKey || legacyApiKey,
+  };
+  const labelByEngine = {
+    deepseek: 'DeepSeek',
+    sensenova: 'SenseNova',
+    zhipu: '智谱',
+    gemini: 'Gemini',
+  };
+  const requiredKey = keyByEngine[primaryEngine] || '';
   if (!requiredKey) {
-    const label = primaryEngine === 'gemini' ? 'Gemini' : 'DeepSeek';
+    const label = labelByEngine[primaryEngine] || 'DeepSeek';
     setStatus(`状态：尚未设置 ${label} API Key`, 'error');
   }
 

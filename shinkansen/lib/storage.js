@@ -3,6 +3,7 @@ import { browser } from './compat.js';
 import { DEFAULT_UNITS_PER_BATCH, DEFAULT_CHARS_PER_BATCH } from './constants.js';
 import { DEFAULT_USD_CNY_RATE } from './format.js';
 import { getPricingForModel } from './model-pricing.js';
+import { ZHIPU_MODEL, ZHIPU_MODEL_CONFIG } from './provider-constants.js';
 
 const DEFAULT_DEEPSEEK_PRICING = getPricingForModel('deepseek-v4-flash', DEFAULT_USD_CNY_RATE);
 const LEGACY_DEEPSEEK_DEFAULT_PRICING = {
@@ -69,9 +70,13 @@ function normalizeSavedSelectionTranslate(savedSelectionTranslate) {
 
 function normalizeModelRoute(route, fallback) {
   const raw = route && typeof route === 'object' ? route : {};
-  const engine = raw.engine === 'gemini' || raw.engine === 'sensenova' ? raw.engine : 'deepseek';
+  const engine = raw.engine === 'gemini' || raw.engine === 'sensenova' || raw.engine === 'zhipu'
+    ? raw.engine
+    : 'deepseek';
   const fallbackModel = fallback?.engine === engine ? fallback.model : '';
-  const model = String(raw.model || fallbackModel || (engine === 'gemini'
+  const model = engine === 'zhipu'
+    ? ZHIPU_MODEL
+    : String(raw.model || fallbackModel || (engine === 'gemini'
     ? DEFAULT_SETTINGS.geminiConfig.model
     : engine === 'sensenova'
       ? DEFAULT_SETTINGS.sensenovaConfig.model
@@ -212,6 +217,7 @@ export const DEFAULT_SETTINGS = {
   apiKey: '',
   deepseekApiKey: '',
   sensenovaApiKey: '',
+  zhipuApiKey: '',
   geminiApiKey: '',
   primaryEngine: 'deepseek',
   nativeLanguage: 'zh-CN',
@@ -239,6 +245,10 @@ export const DEFAULT_SETTINGS = {
     temperature: 1.0,
     topP: 1.0,
     maxOutputTokens: 8192,
+    systemInstruction: DEFAULT_SYSTEM_PROMPT,
+  },
+  zhipuConfig: {
+    ...ZHIPU_MODEL_CONFIG,
     systemInstruction: DEFAULT_SYSTEM_PROMPT,
   },
   geminiConfig: {
@@ -332,6 +342,7 @@ export const DEFAULT_SETTINGS = {
   modelCatalog: {
     deepseek: [],
     sensenova: [],
+    zhipu: [],
     gemini: [],
   },
   inputTranslate: {
@@ -356,6 +367,7 @@ export const DEFAULT_SETTINGS = {
 const API_KEY_STORAGE_KEY = 'apiKey';
 const DEEPSEEK_API_KEY_STORAGE_KEY = 'deepseekApiKey';
 const SENSENOVA_API_KEY_STORAGE_KEY = 'sensenovaApiKey';
+const ZHIPU_API_KEY_STORAGE_KEY = 'zhipuApiKey';
 const GEMINI_API_KEY_STORAGE_KEY = 'geminiApiKey';
 
 // 一次性遷移：若 sync 裡還殘留 apiKey（舊版 <= v0.61 的使用者）、而 local
@@ -365,6 +377,7 @@ async function migrateApiKeyIfNeeded(syncSaved) {
     API_KEY_STORAGE_KEY,
     DEEPSEEK_API_KEY_STORAGE_KEY,
     SENSENOVA_API_KEY_STORAGE_KEY,
+    ZHIPU_API_KEY_STORAGE_KEY,
     GEMINI_API_KEY_STORAGE_KEY,
   ]);
 
@@ -393,8 +406,14 @@ export async function getSettings() {
   const {
     [DEEPSEEK_API_KEY_STORAGE_KEY]: deepseekApiKey = '',
     [SENSENOVA_API_KEY_STORAGE_KEY]: sensenovaApiKey = '',
+    [ZHIPU_API_KEY_STORAGE_KEY]: zhipuApiKey = '',
     [GEMINI_API_KEY_STORAGE_KEY]: geminiApiKey = '',
-  } = await browser.storage.local.get([DEEPSEEK_API_KEY_STORAGE_KEY, SENSENOVA_API_KEY_STORAGE_KEY, GEMINI_API_KEY_STORAGE_KEY]);
+  } = await browser.storage.local.get([
+    DEEPSEEK_API_KEY_STORAGE_KEY,
+    SENSENOVA_API_KEY_STORAGE_KEY,
+    ZHIPU_API_KEY_STORAGE_KEY,
+    GEMINI_API_KEY_STORAGE_KEY,
+  ]);
   // saved.apiKey 可能還在（migrate 剛剛才刪），以 local 版本為準
   const merged = {
     ...DEFAULT_SETTINGS,
@@ -402,6 +421,13 @@ export async function getSettings() {
     modelRouting: normalizeModelRoutes(saved.modelRouting || DEFAULT_SETTINGS.modelRouting),
     deepseekConfig: { ...DEFAULT_SETTINGS.deepseekConfig, ...(saved.deepseekConfig || {}) },
     sensenovaConfig: { ...DEFAULT_SETTINGS.sensenovaConfig, ...(saved.sensenovaConfig || {}) },
+    zhipuConfig: {
+      ...DEFAULT_SETTINGS.zhipuConfig,
+      systemInstruction: typeof saved.zhipuConfig?.systemInstruction === 'string'
+        ? saved.zhipuConfig.systemInstruction
+        : DEFAULT_SETTINGS.zhipuConfig.systemInstruction,
+      ...ZHIPU_MODEL_CONFIG,
+    },
     geminiConfig: { ...DEFAULT_SETTINGS.geminiConfig, ...(saved.geminiConfig || {}) },
     pricing: normalizeSavedPricing(saved.pricing),
     domainRules: { ...DEFAULT_SETTINGS.domainRules, ...(saved.domainRules || {}) },
@@ -423,7 +449,7 @@ export async function getSettings() {
   };
   // 只迁移“完全等于旧默认值”的内置 prompt；用户自行修改过的内容一律保留。
   const promptMigrationPatch = {};
-  for (const configKey of ['deepseekConfig', 'sensenovaConfig', 'geminiConfig']) {
+  for (const configKey of ['deepseekConfig', 'sensenovaConfig', 'zhipuConfig', 'geminiConfig']) {
     if (merged[configKey].systemInstruction === LEGACY_DEFAULT_SYSTEM_PROMPT) {
       merged[configKey].systemInstruction = DEFAULT_SYSTEM_PROMPT;
       promptMigrationPatch[configKey] = merged[configKey];
@@ -450,16 +476,21 @@ export async function getSettings() {
     merged.geminiConfig.model = primaryRoute.model;
   } else if (primaryRoute.engine === 'sensenova' && primaryRoute.model) {
     merged.sensenovaConfig.model = primaryRoute.model;
+  } else if (primaryRoute.engine === 'zhipu') {
+    merged.zhipuConfig.model = ZHIPU_MODEL;
   } else if (primaryRoute.model) {
     merged.deepseekConfig.model = primaryRoute.model;
   }
   merged.deepseekApiKey = deepseekApiKey;
   merged.sensenovaApiKey = sensenovaApiKey;
+  merged.zhipuApiKey = zhipuApiKey;
   merged.geminiApiKey = geminiApiKey;
   merged.apiKey = merged.primaryEngine === 'gemini'
     ? geminiApiKey
     : merged.primaryEngine === 'sensenova'
       ? sensenovaApiKey
+      : merged.primaryEngine === 'zhipu'
+        ? zhipuApiKey
       : deepseekApiKey;
   return merged;
 }
@@ -468,12 +499,14 @@ export async function setSettings(patch) {
   if (patch && (
     Object.prototype.hasOwnProperty.call(patch, 'deepseekApiKey') ||
     Object.prototype.hasOwnProperty.call(patch, 'sensenovaApiKey') ||
+    Object.prototype.hasOwnProperty.call(patch, 'zhipuApiKey') ||
     Object.prototype.hasOwnProperty.call(patch, 'geminiApiKey')
   )) {
-    const { deepseekApiKey, sensenovaApiKey, geminiApiKey, ...rest } = patch;
+    const { deepseekApiKey, sensenovaApiKey, zhipuApiKey, geminiApiKey, ...rest } = patch;
     const localPatch = {};
     if (deepseekApiKey != null) localPatch[DEEPSEEK_API_KEY_STORAGE_KEY] = deepseekApiKey;
     if (sensenovaApiKey != null) localPatch[SENSENOVA_API_KEY_STORAGE_KEY] = sensenovaApiKey;
+    if (zhipuApiKey != null) localPatch[ZHIPU_API_KEY_STORAGE_KEY] = zhipuApiKey;
     if (geminiApiKey != null) localPatch[GEMINI_API_KEY_STORAGE_KEY] = geminiApiKey;
     if (Object.keys(localPatch).length > 0) {
       await browser.storage.local.set(localPatch);

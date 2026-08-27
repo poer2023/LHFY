@@ -12,6 +12,7 @@ import {
 } from '../lib/storage.js';
 import { TIER_LIMITS } from '../lib/tier-limits.js';
 import { formatTokens, formatMoneyFromUSD, normalizeCurrencyDisplay, normalizeUsdCnyRate } from '../lib/format.js';
+import { ZHIPU_MODEL, ZHIPU_MODEL_CONFIG } from '../lib/provider-constants.js';
 
 // 向下相容：舊程式碼大量使用 DEFAULTS，保留別名避免大範圍搜尋取代
 const DEFAULTS = DEFAULT_SETTINGS;
@@ -84,10 +85,11 @@ const customDateTimes = new Map();
 const DATE_TIME_WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 const VALID_TARGET_LANGUAGES = ['zh-CN', 'en', 'ja', 'zh-TW', 'ko', 'fr', 'es'];
 const MODEL_CHOICE_SEPARATOR = ':';
-const MODEL_PROVIDER_LABELS = { deepseek: 'DeepSeek', sensenova: 'SenseNova', gemini: 'Gemini' };
+const MODEL_PROVIDER_LABELS = { deepseek: 'DeepSeek', sensenova: 'SenseNova', zhipu: '智谱', gemini: 'Gemini' };
 const PROVIDER_DEFAULT_MODELS = {
   deepseek: ['deepseek-v4-flash', 'deepseek-v4-pro'],
   sensenova: ['sensenova-6.7-flash-lite', 'sensenova-u1-fast', 'deepseek-v4-flash'],
+  zhipu: [ZHIPU_MODEL],
   gemini: ['gemini-3-flash-preview', 'gemini-3.1-flash-lite-preview', 'gemini-3.1-pro-preview'],
 };
 const SAVABLE_TAB_IDS = ['settings', 'gemini', 'shortcuts', 'selection', 'glossary', 'youtube', 'log'];
@@ -116,6 +118,7 @@ const FIELD_LABELS = {
   deepseekBaseUrl: 'DeepSeek API 地址',
   sensenovaApiKey: 'SenseNova API 密钥',
   sensenovaBaseUrl: 'SenseNova API 地址',
+  zhipuApiKey: '智谱 API 密钥',
   geminiApiKey: 'Gemini API 密钥',
   geminiBaseUrl: 'Gemini API 地址',
   geminiServiceTier: 'Gemini Service Tier',
@@ -144,7 +147,7 @@ const FIELD_LABELS = {
 };
 let dirtyBaseline = null;
 let currentDirtyFields = [];
-let providerModelCatalog = { deepseek: [], sensenova: [], gemini: [] };
+let providerModelCatalog = { deepseek: [], sensenova: [], zhipu: [], gemini: [] };
 let modelRoutes = [];
 
 function normalizeDomainPattern(value) {
@@ -170,9 +173,11 @@ function readWhitelistInput() {
 
 function parseModelChoice(value, fallback = { engine: 'deepseek', model: 'deepseek-v4-flash' }) {
   const [engineRaw, ...modelParts] = String(value || '').split(MODEL_CHOICE_SEPARATOR);
-  const engine = engineRaw === 'gemini' || engineRaw === 'sensenova' ? engineRaw : 'deepseek';
+  const engine = engineRaw === 'gemini' || engineRaw === 'sensenova' || engineRaw === 'zhipu'
+    ? engineRaw
+    : 'deepseek';
   const model = modelParts.join(MODEL_CHOICE_SEPARATOR) || fallback.model;
-  return { engine, model };
+  return { engine, model: engine === 'zhipu' ? ZHIPU_MODEL : model };
 }
 
 function modelChoiceValue(choice, fallback) {
@@ -181,7 +186,7 @@ function modelChoiceValue(choice, fallback) {
 }
 
 function normalizeModelProvider(engine) {
-  return engine === 'gemini' || engine === 'sensenova' ? engine : 'deepseek';
+  return engine === 'gemini' || engine === 'sensenova' || engine === 'zhipu' ? engine : 'deepseek';
 }
 
 function normalizeModelRole(role) {
@@ -194,7 +199,9 @@ function normalizeModelRole(role) {
 function normalizeModelRoute(route = {}, fallback = DEFAULTS.modelRouting.primary) {
   const engine = normalizeModelProvider(route.engine || fallback.engine);
   const fallbackModel = fallback.engine === engine ? fallback.model : '';
-  const model = String(route.model || fallbackModel || PROVIDER_DEFAULT_MODELS[engine][0] || '').trim();
+  const model = engine === 'zhipu'
+    ? ZHIPU_MODEL
+    : String(route.model || fallbackModel || PROVIDER_DEFAULT_MODELS[engine][0] || '').trim();
   return { engine, model };
 }
 
@@ -371,9 +378,8 @@ function syncModelRoutesToDependentOptions() {
 }
 
 function addModelRoute() {
-  const usedGemini = modelRoutes.some(route => route.engine === 'gemini');
-  const usedSenseNova = modelRoutes.some(route => route.engine === 'sensenova');
-  const engine = !usedSenseNova ? 'sensenova' : (!usedGemini ? 'gemini' : 'deepseek');
+  const engine = ['zhipu', 'sensenova', 'gemini', 'deepseek']
+    .find(provider => !modelRoutes.some(route => route.engine === provider)) || 'deepseek';
   modelRoutes = cloneModelRoutes([
     ...modelRoutes,
     { role: 'backup', engine, model: getProviderModelOptions(engine)[0] || PROVIDER_DEFAULT_MODELS[engine][0] },
@@ -979,8 +985,8 @@ function renderPriceSensitiveText() {
   }
   if ($('pricing-description')) {
     $('pricing-description').innerHTML = displayAsCny
-      ? '用于计算翻译成本。当前按人民币显示；DeepSeek 与 Gemini 参考价按官方美元价和汇率折算显示。切换模型时会自动带入参考价，你也可以手动修改。请至 <a href="https://api-docs.deepseek.com/quick_start/pricing/" target="_blank" rel="noopener">DeepSeek 官方定价页</a> 查询最新费率'
-      : '用于计算翻译成本。当前按美元显示；DeepSeek 与 Gemini 参考价保留官方美元价。切换模型时会自动带入参考价，你也可以手动修改。请至 <a href="https://api-docs.deepseek.com/quick_start/pricing/" target="_blank" rel="noopener">DeepSeek 官方定价页</a> 查询最新费率';
+      ? '用于计算翻译成本。当前按人民币显示；DeepSeek、智谱与 Gemini 参考价按官方美元价和汇率折算显示。切换模型时会自动带入参考价，你也可以手动修改。请以 <a href="https://api-docs.deepseek.com/quick_start/pricing/" target="_blank" rel="noopener">DeepSeek</a> 与 <a href="https://open.bigmodel.cn/pricing" target="_blank" rel="noopener">智谱官方定价</a> 为准。'
+      : '用于计算翻译成本。当前按美元显示；DeepSeek、智谱与 Gemini 参考价保留官方美元价。切换模型时会自动带入参考价，你也可以手动修改。请以 <a href="https://api-docs.deepseek.com/quick_start/pricing/" target="_blank" rel="noopener">DeepSeek</a> 与 <a href="https://open.bigmodel.cn/pricing" target="_blank" rel="noopener">智谱官方定价</a> 为准。';
   }
   if ($('inputPerMTokLabel')) $('inputPerMTokLabel').textContent = `Input cache miss 单价（${unit} / 1M tokens）`;
   if ($('cachedInputPerMTokLabel')) $('cachedInputPerMTokLabel').textContent = `Input cache hit 单价（${unit} / 1M tokens）`;
@@ -1001,6 +1007,7 @@ function renderPriceSensitiveText() {
   }
   setOptionText('ytModel', 'deepseek-v4-flash', modelOptionText('deepseek-v4-flash', '推荐'));
   setOptionText('ytModel', 'deepseek-v4-pro', modelOptionText('deepseek-v4-pro', '更强'));
+  setOptionText('ytModel', ZHIPU_MODEL, modelOptionText(ZHIPU_MODEL));
   setOptionText('ytModel', 'gemini-3.1-flash-lite-preview', modelOptionText('gemini-3.1-flash-lite-preview', '便宜，字幕质量足够'));
   setOptionText('ytModel', 'gemini-3-flash-preview', modelOptionText('gemini-3-flash-preview', '推荐'));
   setOptionText('ytModel', 'gemini-3.1-pro-preview', modelOptionText('gemini-3.1-pro-preview', '不推荐用于普通字幕'));
@@ -1093,6 +1100,7 @@ function normalizeProviderModelCatalog(catalog = {}) {
   return {
     deepseek: normalizeCatalogModels(catalog.deepseek),
     sensenova: normalizeCatalogModels(catalog.sensenova),
+    zhipu: normalizeCatalogModels(catalog.zhipu),
     gemini: normalizeCatalogModels(catalog.gemini),
   };
 }
@@ -1101,6 +1109,7 @@ function cloneProviderModelCatalog() {
   return {
     deepseek: providerModelCatalog.deepseek.map(model => ({ id: model.id })),
     sensenova: providerModelCatalog.sensenova.map(model => ({ id: model.id })),
+    zhipu: providerModelCatalog.zhipu.map(model => ({ id: model.id })),
     gemini: providerModelCatalog.gemini.map(model => ({ id: model.id })),
   };
 }
@@ -1110,15 +1119,23 @@ async function load() {
   const {
     deepseekApiKey = '',
     sensenovaApiKey = '',
+    zhipuApiKey = '',
     geminiApiKey = '',
     apiKey: legacyApiKey = '',
-  } = await browser.storage.local.get(['deepseekApiKey', 'sensenovaApiKey', 'geminiApiKey', 'apiKey']);
+  } = await browser.storage.local.get(['deepseekApiKey', 'sensenovaApiKey', 'zhipuApiKey', 'geminiApiKey', 'apiKey']);
   const s = {
     ...DEFAULTS,
     ...saved,
     modelRouting: buildModelRoutingForSave(normalizeModelRoutesFromRouting(saved.modelRouting || DEFAULTS.modelRouting)),
     deepseekConfig: { ...DEFAULTS.deepseekConfig, ...(saved.deepseekConfig || {}) },
     sensenovaConfig: { ...DEFAULTS.sensenovaConfig, ...(saved.sensenovaConfig || {}) },
+    zhipuConfig: {
+      ...DEFAULTS.zhipuConfig,
+      systemInstruction: typeof saved.zhipuConfig?.systemInstruction === 'string'
+        ? saved.zhipuConfig.systemInstruction
+        : DEFAULTS.zhipuConfig.systemInstruction,
+      ...ZHIPU_MODEL_CONFIG,
+    },
     geminiConfig: { ...DEFAULTS.geminiConfig, ...(saved.geminiConfig || {}) },
     pricing: normalizeSavedPricing(saved.pricing),
     ytSubtitle: {
@@ -1137,6 +1154,7 @@ async function load() {
     },
     deepseekApiKey,
     sensenovaApiKey,
+    zhipuApiKey,
     geminiApiKey: geminiApiKey || legacyApiKey,
   };
   lastLoadedSettings = s;
@@ -1145,6 +1163,7 @@ async function load() {
   s.selectionTranslate.modelRoles = normalizeSelectionModelRoles(s.selectionTranslate);
   $('apiKey').value = s.deepseekApiKey;
   if ($('sensenovaApiKey')) $('sensenovaApiKey').value = s.sensenovaApiKey;
+  if ($('zhipuApiKey')) $('zhipuApiKey').value = s.zhipuApiKey;
   if ($('geminiApiKey')) $('geminiApiKey').value = s.geminiApiKey;
   if ($('deepseekBaseUrl')) $('deepseekBaseUrl').value = s.deepseekConfig.baseUrl || DEFAULTS.deepseekConfig.baseUrl;
   if ($('sensenovaBaseUrl')) $('sensenovaBaseUrl').value = s.sensenovaConfig.baseUrl || DEFAULTS.sensenovaConfig.baseUrl;
@@ -1286,7 +1305,7 @@ async function load() {
     $(`preset-engine-${slot}`).value = routeForPreset
       ? routeForPreset.engine
       : (p.engine === 'google' ? 'google'
-        : (p.engine === 'gemini' || p.engine === 'sensenova' ? p.engine : 'deepseek'));
+        : (p.engine === 'gemini' || p.engine === 'sensenova' || p.engine === 'zhipu' ? p.engine : 'deepseek'));
     const modelSel = $(`preset-model-${slot}`);
     const presetModel = routeForPreset?.model || p.model;
     if (presetModel && [...modelSel.options].some(o => o.value === presetModel)) {
@@ -1346,6 +1365,7 @@ async function save() {
   await browser.storage.local.set({
     deepseekApiKey: $('apiKey').value.trim(),
     sensenovaApiKey: ($('sensenovaApiKey')?.value || '').trim(),
+    zhipuApiKey: ($('zhipuApiKey')?.value || '').trim(),
     geminiApiKey: ($('geminiApiKey')?.value || '').trim(),
   });
   await browser.storage.local.remove('apiKey');
@@ -1361,11 +1381,18 @@ async function save() {
     ...DEFAULTS.sensenovaConfig,
     ...(lastLoadedSettings?.sensenovaConfig || {}),
   };
+  const previousZhipuConfig = {
+    ...DEFAULTS.zhipuConfig,
+    systemInstruction: typeof lastLoadedSettings?.zhipuConfig?.systemInstruction === 'string'
+      ? lastLoadedSettings.zhipuConfig.systemInstruction
+      : DEFAULTS.zhipuConfig.systemInstruction,
+  };
   modelRoutes = readModelRoutesFromUi();
   const modelRouting = buildModelRoutingForSave(modelRoutes);
   const primaryRouting = modelRouting.primary;
   const selectedDeepSeekModel = primaryRouting.engine === 'deepseek' ? primaryRouting.model : getSelectedModel();
   const selectedSenseNovaModel = primaryRouting.engine === 'sensenova' ? primaryRouting.model : previousSenseNovaConfig.model;
+  const selectedZhipuModel = ZHIPU_MODEL;
   const selectedGeminiModel = primaryRouting.engine === 'gemini' ? primaryRouting.model : getGeminiSelectedModel();
   const settings = {
     primaryEngine: primaryRouting.engine,
@@ -1389,6 +1416,12 @@ async function save() {
       temperature: Number($('temperature').value),
       topP: Number($('topP').value),
       maxOutputTokens: Number($('maxOutputTokens').value),
+      systemInstruction: $('systemInstruction').value,
+    },
+    zhipuConfig: {
+      ...previousZhipuConfig,
+      ...ZHIPU_MODEL_CONFIG,
+      model: selectedZhipuModel,
       systemInstruction: $('systemInstruction').value,
     },
     geminiConfig: {
@@ -1469,8 +1502,12 @@ async function save() {
         return { slot, role: 'backup1', label: '备用 1' };
       }
       const engineValue = $(`preset-engine-${slot}`).value;
-      const engine = engineValue === 'google' ? 'google' : (engineValue === 'gemini' || engineValue === 'sensenova' ? engineValue : 'deepseek');
-      const model = engine === 'google' ? null : ($(`preset-model-${slot}`).value || null);
+      const engine = engineValue === 'google'
+        ? 'google'
+        : (engineValue === 'gemini' || engineValue === 'sensenova' || engineValue === 'zhipu' ? engineValue : 'deepseek');
+      const model = engine === 'google'
+        ? null
+        : (engine === 'zhipu' ? ZHIPU_MODEL : ($(`preset-model-${slot}`).value || null));
       const label = slot === 2
         ? (engine === 'google' ? 'Google Translate' : (model || '快捷翻译'))
         : (($(`preset-label-${slot}`).value || '').trim() || `预设 ${slot}`);
@@ -2119,6 +2156,7 @@ function geminiPreviewUrl() {
 }
 
 function getProviderSelectedModel(provider) {
+  if (provider === 'zhipu') return ZHIPU_MODEL;
   if (provider === 'gemini') return getGeminiSelectedModel();
   if ($('model-route-list')) modelRoutes = readModelRoutesFromUi();
   const routeModel = cloneModelRoutes().find(route => route.engine === provider)?.model;
@@ -2140,11 +2178,15 @@ function buildProviderPayload(provider) {
     ? $('geminiApiKey')?.value
     : provider === 'sensenova'
       ? $('sensenovaApiKey')?.value
+      : provider === 'zhipu'
+        ? $('zhipuApiKey')?.value
       : $('apiKey')?.value;
   return {
     provider,
     apiKey: String(apiKeyValue || '').trim(),
-    baseUrl: (isGemini ? $('geminiBaseUrl')?.value : $(`${fieldPrefix}BaseUrl`)?.value || '').trim(),
+    baseUrl: provider === 'zhipu'
+      ? ''
+      : (isGemini ? $('geminiBaseUrl')?.value : $(`${fieldPrefix}BaseUrl`)?.value || '').trim(),
     model: getProviderSelectedModel(provider),
   };
 }
@@ -2185,6 +2227,7 @@ async function fetchProviderModels(provider) {
 initSortableChoiceList('selection-language-list');
 $('test-deepseek')?.addEventListener('click', () => testProvider('deepseek'));
 $('test-sensenova')?.addEventListener('click', () => testProvider('sensenova'));
+$('test-zhipu')?.addEventListener('click', () => testProvider('zhipu'));
 $('test-gemini')?.addEventListener('click', () => testProvider('gemini'));
 $('fetch-deepseek-models')?.addEventListener('click', () => fetchProviderModels('deepseek'));
 $('fetch-sensenova-models')?.addEventListener('click', () => fetchProviderModels('sensenova'));
@@ -2224,6 +2267,9 @@ $('toggle-api-key').addEventListener('click', () => {
 });
 $('toggle-sensenova-api-key')?.addEventListener('click', () => {
   togglePasswordField('sensenovaApiKey', 'toggle-sensenova-api-key', 'SenseNova API Key');
+});
+$('toggle-zhipu-api-key')?.addEventListener('click', () => {
+  togglePasswordField('zhipuApiKey', 'toggle-zhipu-api-key', '智谱 API Key');
 });
 $('toggle-gemini-api-key')?.addEventListener('click', () => {
   togglePasswordField('geminiApiKey', 'toggle-gemini-api-key', 'Gemini API Key');
@@ -2313,7 +2359,7 @@ function sanitizeImport(raw) {
     autoTranslate:       { type: 'boolean' },
     debugLog:            { type: 'boolean' },
     skipSimplifiedChinesePage: { type: 'boolean' },
-    primaryEngine:       { type: 'string', oneOf: ['deepseek', 'sensenova', 'gemini'] },
+    primaryEngine:       { type: 'string', oneOf: ['deepseek', 'sensenova', 'zhipu', 'gemini'] },
     nativeLanguage:      { type: 'string', oneOf: VALID_TARGET_LANGUAGES },
     currencyDisplay:     { type: 'string', oneOf: ['CNY', 'USD'] },
     usdCnyRate:          { type: 'number', min: 0.001, max: 20 },
@@ -2400,6 +2446,15 @@ function sanitizeImport(raw) {
       scClean[key] = v;
     }
     if (Object.keys(scClean).length > 0) clean.sensenovaConfig = scClean;
+  }
+
+  // 智谱的 endpoint、模型和推理参数由扩展按官方文档锁定；导入时只接收用户提示词。
+  if (raw.zhipuConfig && typeof raw.zhipuConfig === 'object') {
+    const zcClean = { ...ZHIPU_MODEL_CONFIG };
+    if (typeof raw.zhipuConfig.systemInstruction === 'string') {
+      zcClean.systemInstruction = raw.zhipuConfig.systemInstruction;
+    }
+    clean.zhipuConfig = zcClean;
   }
 
   // geminiConfig 子物件

@@ -1,5 +1,51 @@
 # LHFY UI Acceptance Contract
 
+## 2026-08-27：智谱 GLM-5.3-Flash 接入
+
+### Scope
+
+- Target: 设置页 API Key 区、模型路由与测试连接；翻译运行时沿用现有 OpenAI-compatible 通道。
+- User job: 选择“智谱”与 `glm-5.3-flash` 后，只需填入智谱 API Key 即可完成配置并开始翻译。
+- Files: `shinkansen/options/*`、provider/storage/background 适配、manifest 权限、版本与对应测试；不重做 Popup 或设置页视觉设计。
+
+### Configuration Contract
+
+- 设置页新增独立“智谱 API Key”密码框、显示/隐藏与连接测试；Key 只存 `chrome.storage.local`，不进入同步设置、发布包、日志或 Git。
+- Base URL 固定为官方标准端点所属根地址 `https://open.bigmodel.cn/api/paas/v4`，页面不显示可编辑 Base URL，用户无需填写。
+- 智谱 provider 的内置模型固定包含 `glm-5.3-flash`；模型路由和快捷预设可以选择该 provider/model，不依赖先请求远端模型目录。
+- 已有 DeepSeek、SenseNova、Gemini Key、模型路由和快捷键配置保持原值；升级不得把既有主模型自动切换到智谱。
+- 本机升级后可预先选择智谱 `glm-5.3-flash`，但在用户填入 Key 前必须给出准确缺 Key 提示，不发送无鉴权请求。
+
+### Runtime Contract
+
+- 请求使用官方 `POST /chat/completions`、`Authorization: Bearer <API_KEY>` 与模型代码 `glm-5.3-flash`。
+- GLM-5.3-Flash 请求强制 `thinking.type: enabled`；按官方模型页使用 `reasoning_effort: max`、`temperature: 1`、`top_p: 0.95`，不发送该模型不支持的关闭思考配置。
+- 响应继续执行完整性、分段协议、重试、超时、缓存与用量记录检查；不得因为新增 provider 降低现有失败保护。
+- Manifest 仅新增官方 API 域名权限；不增加与本功能无关的权限或后台网络请求。
+
+### Verification
+
+- Options desktop/mobile: 智谱 Key 控件可见且有可访问名称；无 Base URL 输入；provider/model 下拉可选 `智谱 / glm-5.3-flash`；无水平溢出。
+- Automated: storage local-only、旧设置迁移、URL/请求体/Bearer 鉴权、provider 路由、缺 Key、模型目录/连接测试与版本断言。
+- Real Chrome: 原加载目录覆盖后 Reload，设置页显示新 provider；保存选择后刷新仍保留；用户只需粘贴 Key。
+- Commands:
+
+```bash
+npm run test:jest
+npm run test:unit
+npm run test:regression
+npm run package:extension
+git diff --check
+```
+
+### Done Means
+
+- [x] 官方模型名、端点、鉴权与专属参数均有代码测试。
+- [x] 用户界面只要求 Key，Base URL 已固定且不可编辑。
+- [x] 旧配置和三家既有 provider 行为不变。
+- [x] 桌面、390px 设置页和真实已加载扩展完成可见验收。
+- [x] 新版本 ZIP、SHA-256、GitHub 提交/Release 与本机原路径升级完成。
+
 ## Scope
 
 - Project: LHFY Chrome 网页翻译扩展
