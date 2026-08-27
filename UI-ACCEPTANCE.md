@@ -35,7 +35,7 @@ git diff --check
 - [x] YouTube 字幕默认只配置一次主模型即可工作。
 - [x] 旧版默认配置升级后自动跟随主模型，Key 不变。
 - [x] 新字幕用量显示实际的 `glm-5.3-flash`；历史 `v4-flash` 记录不被篡改。
-- [ ] 真实 Chrome Reload、自动化测试、安装包与 GitHub 发布均完成。
+- [x] 真实 Chrome Reload、自动化测试、安装包与 GitHub 发布均完成。
 
 ## 2026-08-27：智谱 GLM-5.3-Flash 接入
 
