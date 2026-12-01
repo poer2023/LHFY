@@ -193,4 +193,32 @@ describe('v1.1.2+v1.1.4: 白名單自動翻譯', () => {
     );
     expect(hasTranslateCall).toBe(false);
   });
+
+  test('popup rechecks the current page when it joins the whitelist', async () => {
+    const storage = { autoTranslate: true, domainRules: { whitelist: [] } };
+    env = createEnvWithStorage('https://medium.com/article', storage);
+    const sk = env.window.__SK;
+    const translate = jest.fn();
+    sk.translatePage = translate;
+    const check = () => {
+      for (const [listener] of env.chrome.runtime.onMessage.addListener.mock.calls) {
+        listener({ type: 'CHECK_AUTO_TRANSLATE' }, {}, () => {});
+      }
+      return new Promise(resolve => env.window.setTimeout(resolve, 0));
+    };
+
+    await check();
+    expect(translate).not.toHaveBeenCalled();
+
+    storage.domainRules.whitelist.push('medium.com');
+    await check();
+    expect(translate).toHaveBeenCalledWith({ label: '自动翻译', automatic: true });
+
+    sk.STATE.translating = true;
+    await check();
+    sk.STATE.translating = false;
+    sk.STATE.translated = true;
+    await check();
+    expect(translate).toHaveBeenCalledTimes(1);
+  });
 });

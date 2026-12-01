@@ -109,13 +109,19 @@ function findWhitelistMatch(hostname, whitelist) {
     || null;
 }
 
-async function getActiveHttpHostname() {
+async function getActiveHttpTab() {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-  return getHttpHostname(tab?.url || '');
+  const host = getHttpHostname(tab?.url);
+  return host ? { id: tab.id, host } : null;
+}
+
+function checkAutoTranslate(tab) {
+  if (!tab?.id) return;
+  return browser.tabs.sendMessage(tab.id, { type: 'CHECK_AUTO_TRANSLATE' }).catch(() => {});
 }
 
 async function refreshSiteRule() {
-  const host = await getActiveHttpHostname();
+  const { host } = (await getActiveHttpTab()) || {};
   const container = $('site-rule');
   const button = $('site-rule-btn');
   if (!host) {
@@ -123,8 +129,6 @@ async function refreshSiteRule() {
     $('site-host').textContent = '不可加入';
     $('site-rule-status').textContent = '仅支持网页';
     button.hidden = true;
-    button.dataset.host = '';
-    button.dataset.match = '';
     return;
   }
 
@@ -142,8 +146,6 @@ async function refreshSiteRule() {
     ? (autoTranslate ? `已匹配 ${matchedPattern}` : `已匹配 ${matchedPattern}，总开关关闭`)
     : '未加入白名单';
   button.textContent = matchedPattern ? '移出白名单' : '加入白名单';
-  button.dataset.host = host;
-  button.dataset.match = matchedPattern || '';
 }
 
 async function refreshUsageInfo() {
@@ -313,11 +315,15 @@ $('translate-btn').addEventListener('click', async () => {
   if (!tab?.id) return;
   const mode = $('translate-btn').dataset.mode;
   setStatus(mode === 'restore' ? '状态：正在还原原文…' : '状态：正在翻译…');
+  const reset = await browser.runtime.sendMessage({
+    type: 'RESET_TAB_TRANSLATION_SESSION',
+    payload: { tabId: tab.id, clearCoverage: false },
+  }).catch(() => null);
+  if (!reset?.ok) {
+    setStatus('状态：翻译后台未响应，请重新加载 LHFY 后刷新本页', 'error');
+    return;
+  }
   try {
-    await browser.runtime.sendMessage({
-      type: 'RESET_TAB_TRANSLATION_SESSION',
-      payload: { tabId: tab.id, clearCoverage: false },
-    });
     // Explicit intent keeps every injected frame in the same state even when
     // one frame had no eligible text during the previous pass.
     await browser.tabs.sendMessage(tab.id, {
@@ -331,25 +337,30 @@ $('translate-btn').addEventListener('click', async () => {
 });
 
 $('auto').addEventListener('change', async (e) => {
-  await browser.storage.sync.set({ autoTranslate: e.target.checked });
+  const enabled = e.target.checked;
+  const tab = enabled ? await getActiveHttpTab() : null;
+  await browser.storage.sync.set({ autoTranslate: enabled });
+  if (enabled) await checkAutoTranslate(tab);
   refreshSiteRule();
 });
 
 $('site-rule-btn').addEventListener('click', async () => {
-  const host = $('site-rule-btn').dataset.host || await getActiveHttpHostname();
-  if (!host) return;
+  const tab = await getActiveHttpTab();
+  if (!tab) return;
   const { domainRules = {} } = await browser.storage.sync.get('domainRules');
   const whitelist = normalizeWhitelist(domainRules.whitelist);
-  const matchedPattern = $('site-rule-btn').dataset.match || findWhitelistMatch(host, whitelist);
-  let nextWhitelist;
-  if (matchedPattern) {
-    nextWhitelist = whitelist.filter(pattern => pattern !== matchedPattern);
-  } else {
-    nextWhitelist = [...whitelist, host];
-    await browser.storage.sync.set({ autoTranslate: true });
+  const matchedPattern = findWhitelistMatch(tab.host, whitelist);
+  const nextWhitelist = matchedPattern
+    ? whitelist.filter(pattern => pattern !== matchedPattern)
+    : [...whitelist, tab.host];
+  await browser.storage.sync.set({
+    domainRules: { ...domainRules, whitelist: nextWhitelist },
+    ...(!matchedPattern && { autoTranslate: true }),
+  });
+  if (!matchedPattern) {
     $('auto').checked = true;
+    await checkAutoTranslate(tab);
   }
-  await browser.storage.sync.set({ domainRules: { ...domainRules, whitelist: nextWhitelist } });
   setStatus(matchedPattern ? '状态：已移出自动翻译白名单' : '状态：已加入自动翻译白名单', 'success');
   refreshSiteRule();
 });

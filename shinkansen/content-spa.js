@@ -150,15 +150,7 @@
     await new Promise(r => setTimeout(r, SK.SPA_NAV_SETTLE_MS));
 
     try {
-      if (await SK.isDomainWhitelisted()) {
-        if (typeof SK.translatePage !== 'function') {
-          sendSpaLog('warn', 'spa', 'SPA nav: translatePage not ready, skipping auto-translate', { url: location.href });
-          return;
-        }
-        sendSpaLog('info', 'spa', 'SPA nav: domain in auto-translate list, translating', { url: location.href });
-        SK.translatePage({ label: '自动翻译' });
-        return;
-      }
+      await SK.maybeAutoTranslatePage?.();
     } catch (err) {
       sendSpaLog('warn', 'spa', 'SPA nav: auto-translate list check failed', { error: err.message });
     }

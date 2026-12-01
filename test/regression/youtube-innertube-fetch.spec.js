@@ -128,7 +128,7 @@ test('youtube-innertube-fetch: videoId 不符時 extractCaptionTracksFromPage �
   expect(result).toBeNull();
 });
 
-test('youtube-innertube-fetch: translateYouTubeSubtitles 完整流程（v1.3.12）→ shinkansen-yt-captions 事件 → rawSegments 填入 → 翻譯觸發', async ({
+test('youtube subtitles: player initializes late with CC off, then LHFY enables CC and renders translation', async ({
   context,
   localServer,
 }) => {
@@ -171,23 +171,23 @@ test('youtube-innertube-fetch: translateYouTubeSubtitles 完整流程（v1.3.12�
   // 觸發 translateYouTubeSubtitles（進入「等待字幕資料」狀態）
   await evaluate(`window.__SK.translateYouTubeSubtitles()`);
 
-  // 模擬 content-youtube-main.js 攔截到 YouTube 播放器的 XHR response：
-  // 發出 shinkansen-yt-captions CustomEvent（與 MAIN world monkey-patch 相同的協定）
-  await evaluate(`
-    window.dispatchEvent(new CustomEvent('shinkansen-yt-captions', {
-      detail: { url: 'https://www.youtube.com/api/timedtext?v=${VIDEO_ID}', responseText: ${JSON.stringify(MOCK_JSON3)} }
-    }));
-  `);
+  await page.evaluate(({ videoId, responseText }) => {
+    setTimeout(() => {
+      const button = document.createElement('button');
+      button.className = 'ytp-subtitles-button';
+      button.setAttribute('aria-pressed', 'false');
+      button.addEventListener('click', () => {
+        button.setAttribute('aria-pressed', 'true');
+        window.dispatchEvent(new CustomEvent('shinkansen-yt-captions', {
+          detail: { url: `https://www.youtube.com/api/timedtext?v=${videoId}`, responseText },
+        }));
+      });
+      document.querySelector('.html5-video-player').appendChild(button);
+    }, 1250);
+  }, { videoId: VIDEO_ID, responseText: MOCK_JSON3 });
 
-  // 等待 rawSegments 填入（由 shinkansen-yt-captions handler 完成）
-  // 注意：必須在 isolated world 輪詢——window.__SK 是 content script 的物件，
-  // page.waitForFunction 跑在 main world 看不到，會丟 "Cannot read properties of undefined (reading 'YT')"。
-  const pollStart = Date.now();
-  while (Date.now() - pollStart < 5_000) {
-    const count = await evaluate(`window.__SK.YT.rawSegments.length`);
-    if (count > 0) break;
-    await page.waitForTimeout(50);
-  }
+  await expect(page.locator('.ytp-subtitles-button')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#__sk-yt-timeline-overlay')).toContainText('[ZH] Hello world');
 
   const state = await evaluate(`({
     active:             window.__SK.YT.active,

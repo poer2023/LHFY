@@ -4,7 +4,7 @@ import { getShinkansenFrameEvaluators } from './helpers/run-inject.js';
 const FIXTURE = 'iframe-content-scripts.html';
 const EXPECTED_ROLES = ['child', 'related', 'top'];
 
-test('v1.0.13 content scripts load in normal and related frames and receive tab broadcasts', async ({
+test('content scripts load in normal and related frames and receive tab broadcasts', async ({
   context,
   localServer,
 }) => {
@@ -36,15 +36,16 @@ test('v1.0.13 content scripts load in normal and related frames and receive tab 
     frameFacts.push(facts);
   }
 
+  let [worker] = context.serviceWorkers();
+  if (!worker) worker = await context.waitForEvent('serviceworker', { timeout: 10_000 });
+  const installedVersion = await worker.evaluate(() => chrome.runtime.getManifest().version);
+
   expect(frameFacts.map((fact) => fact.role).sort()).toEqual(EXPECTED_ROLES);
   for (const fact of frameFacts) {
-    expect(fact.version).toBe('1.0.13');
+    expect(fact.version).toBe(installedVersion);
     expect(fact.hasNamespace).toBe(true);
     expect(fact.hasDebugApi).toBe(true);
   }
-
-  let [worker] = context.serviceWorkers();
-  if (!worker) worker = await context.waitForEvent('serviceworker', { timeout: 10_000 });
 
   await page.bringToFront();
   await worker.evaluate(async () => {

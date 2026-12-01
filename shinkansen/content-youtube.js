@@ -416,26 +416,46 @@
     }
   });
 
-  // ─── 強制重載字幕（CC toggle）────────────────────────────────
-  // rawSegments=0 時，CC 字幕資料可能已存在 YouTube 播放器記憶體中，
-  // 不會重新發出 /api/timedtext XHR。
-  // 解法：把 CC 按鈕關掉再打開，強迫播放器重新抓一次字幕，讓 monkey-patch 有機會攔截。
+  // The player may initialize after the content script, or already have a
+  // track loaded without making a new request. Prefer the captured/replayed
+  // track, then turn CC on (or reload it once if already on).
+  async function requestPlayerCaptions(runId) {
+    const YT = SK.YT;
+    const isCurrent = () => YT.active && YT.fullTrackRunId === runId;
+    const isWaiting = () => isCurrent() && YT.rawSegments.length === 0;
+    const getButton = () => document.querySelector('.ytp-subtitles-button:not(:disabled):not([aria-disabled="true"])');
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const controlsDeadline = Date.now() + 5000;
+    await wait(1000);
+    let button = getButton();
+    while (isWaiting() && !button && Date.now() < controlsDeadline) {
+      await wait(250);
+      button = getButton();
+    }
+    if (!isWaiting()) return;
 
-  async function forceSubtitleReload() {
-    const btn = document.querySelector('.ytp-subtitles-button');
-    if (!btn) {
-      SK.sendLog('warn', 'youtube', 'forceSubtitleReload: CC button not found');
-      return;
+    if (button) {
+      const alreadyOn = button.getAttribute('aria-pressed') === 'true';
+      SK.sendLog('info', 'youtube', alreadyOn ? 'reloading native captions' : 'enabling native captions');
+      if (alreadyOn) {
+        button.click();
+        await wait(200);
+      }
+      if (!isCurrent()) return;
+      const currentButton = getButton();
+      if (currentButton && currentButton.getAttribute('aria-pressed') !== 'true') currentButton.click();
+      await wait(5000);
     }
-    const isOn = btn.getAttribute('aria-pressed') === 'true';
-    if (!isOn) {
-      SK.sendLog('info', 'youtube', 'forceSubtitleReload: CC is off, skip toggle');
-      return; // CC 未開，不強制操作
-    }
-    SK.sendLog('info', 'youtube', 'forceSubtitleReload: toggling CC to force new XHR');
-    btn.click(); // 關閉 CC → 播放器清空字幕狀態
-    await new Promise(r => setTimeout(r, 200));
-    if (SK.YT.active) btn.click(); // 重新開啟 CC → 播放器重新抓字幕，觸發 /api/timedtext XHR
+    if (!isWaiting()) return;
+
+    YT.fullTrackState = 'error';
+    hideCaptionStatus();
+    releasePlaybackAfterFullTrack({ resume: true });
+    const message = button
+      ? '未读到 YouTube 字幕。请在播放器中切换字幕轨道后重试。'
+      : '此视频暂时没有可用的 YouTube 字幕。';
+    SK.showToast('error', message, { autoHideMs: 5000 });
+    SK.sendLog('warn', 'youtube', 'native caption track unavailable', { hasCaptionControl: !!button });
   }
 
   // ─── 翻譯單位建構（preserveLineBreaks 模式用）────────────
@@ -1679,7 +1699,7 @@
     YT.pendingQueue              = new Map();
     YT.captionMap                = new Map();
     YT.captionAliasMap           = new Map();
-    YT.fullTrackRunId++;
+    const runId = ++YT.fullTrackRunId;
     YT.fullTrackState            = 'waiting-captions';
     YT.fullTrackPromise          = null;
     YT.backgroundPromise         = null;
@@ -1709,38 +1729,14 @@
     }));
 
     const config = await getYtConfig();
+    if (!YT.active || YT.fullTrackRunId !== runId) return;
     _debugUpdate('字幕翻译已启动，等待 CC 字幕数据…');
 
     if (YT.rawSegments.length > 0) {
       _debugUpdate(`已有 ${YT.rawSegments.length} 条完整字幕，开始准备前 30 秒`);
       await beginFullTrackTranslation();
     } else {
-      // 尚未攔截到字幕：CC 可能還沒開，或播放器尚未發出 XHR
-      // → shinkansen-yt-captions 事件的 handler 會在字幕到來時接手翻譯
-      showCaptionStatus('正在读取全部字幕…');
-
-      // 1 秒後若仍無 XHR → 主動 toggle CC 讓播放器重新抓字幕
-      setTimeout(() => {
-        if (SK.YT.active && SK.YT.rawSegments.length === 0) {
-          forceSubtitleReload();
-        }
-      }, 1000);
-
-      // 5 秒後若仍無資料 → 判斷是否 CC 根本沒開
-      setTimeout(() => {
-        if (SK.YT.active && SK.YT.rawSegments.length === 0) {
-          if (SK.YT.captionMap.size > 0) {
-            // on-the-fly 在運作 → 提示由 hideCaptionStatus 自然消失
-            hideCaptionStatus();
-          } else {
-            // captionMap 也是空的 → CC 可能真的沒開
-            YT.fullTrackState = 'error';
-            hideCaptionStatus();
-            releasePlaybackAfterFullTrack({ resume: true });
-            SK.showToast('success', '请开启 YouTube 字幕（CC）。读取完整字幕后会先准备前 30 秒，再开始播放。');
-          }
-        }
-      }, 5000);
+      void requestPlayerCaptions(runId);
     }
 
     SK.sendLog('info', 'youtube', 'activated', {

@@ -140,6 +140,14 @@
   }
   SK.reportFrameState = reportFrameState;
 
+  SK.maybeAutoTranslatePage = async function maybeAutoTranslatePage() {
+    if (SK.isYouTubePage?.() || STATE.translated || STATE.translating) return;
+    const url = location.href;
+    if (!(await SK.isDomainWhitelisted()) || location.href !== url) return;
+    SK.sendLog('info', 'system', 'domain in auto-translate list, translating', { url });
+    await SK.translatePage({ label: '自动翻译', automatic: true });
+  };
+
   function refreshCurrentCoverage() {
     const coverage = SK.auditTranslationCoverage?.();
     if (coverage && STATE.lastTranslationStats) {
@@ -586,7 +594,7 @@
     const sessionTitle = document.title;
 
     if (STATE.translated) {
-      restorePage();
+      if (!options.automatic) restorePage();
       return;
     }
 
@@ -604,6 +612,7 @@
     }
 
     if (STATE.translating) {
+      if (options.automatic) return;
       SK.sendLog('info', 'translate', 'aborting in-progress translation');
       STATE.abortController?.abort();
       SK.showToast('loading', '正在取消翻译⋯');
@@ -620,7 +629,7 @@
     try {
       settings = await browser.storage.sync.get(null);
     } catch (_) { /* 讀取失敗用 default */ }
-    if (location.href !== sessionUrl) return;
+    if (location.href !== sessionUrl || STATE.translated || STATE.translating) return;
 
     let units = SK.collectParagraphs();
     if (shouldSkipSimplifiedChinesePage(settings, units)) return;
@@ -1582,6 +1591,12 @@
       if (!STATE.translated && !STATE.translating) handleTranslatePreset(Number(msg.payload?.slot) || 2);
       return;
     }
+    if (msg?.type === 'CHECK_AUTO_TRANSLATE') {
+      SK.maybeAutoTranslatePage().catch(err => {
+        SK.sendLog('warn', 'system', 'auto-translate check failed', { error: err.message });
+      });
+      return;
+    }
     if (msg?.type === 'RESTORE') {
       if (STATE.translating) STATE.abortController?.abort();
       else if (STATE.translated) restorePage();
@@ -1818,12 +1833,7 @@
         SK.sendLog('info', 'system', 'page reload, legacy sticky cleared', { navType, url: location.href });
       }
 
-      const autoState = await browser.runtime.sendMessage({ type: 'GET_TAB_AUTO_TRANSLATE_STATE' });
-      if (autoState?.ok && autoState.shouldTranslate) {
-        SK.sendLog('info', 'system', 'domain in auto-translate list, translating on load', { url: location.href });
-        // v1.4.16: toast 前綴顯示「[自動翻譯]」讓使用者知道本次是 whitelist 觸發的，不是自己按的
-        SK.translatePage({ label: '自动翻译' });
-      }
+      await SK.maybeAutoTranslatePage();
     } catch (err) {
       SK.sendLog('warn', 'system', 'auto-translate check failed on load', { error: err.message });
     }

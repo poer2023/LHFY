@@ -26,6 +26,7 @@
 
 import { test, expect } from '../fixtures/extension.js';
 import { getShinkansenEvaluator } from './helpers/run-inject.js';
+import { DEFAULT_SETTINGS } from '../../shinkansen/lib/storage.js';
 
 const FIXTURE = 'br-paragraph';  // 任意 fixture 即可，測試不依賴頁面內容
 
@@ -95,8 +96,8 @@ test('preset-hotkey-behavior: idle + slot 2 → translatePage(primary route)', a
   expect(tp.length).toBe(1);
   expect(tpg.length).toBe(0);
   expect(tp[0].slot).toBe(2);
-  expect(tp[0].engine).toBe('deepseek');
-  expect(tp[0].modelOverride).toBe('deepseek-v4-flash');
+  expect(tp[0].engine).toBe(DEFAULT_SETTINGS.modelRouting.primary.engine);
+  expect(tp[0].modelOverride).toBe(DEFAULT_SETTINGS.modelRouting.primary.model);
   expect(tp[0].label).toBe('主模型');
 
   await page.close();
